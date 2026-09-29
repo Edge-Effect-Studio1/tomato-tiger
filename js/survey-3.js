@@ -162,7 +162,7 @@ function checkSectionCompletion(card) {
   card.classList.add('sec-complete');
   if (!firstCompletionToastShown) {
     firstCompletionToastShown = true;
-    showToast(T('Nice, that’s saved.', 'Bien, eso quedó guardado.'), 2600);
+    showToast(T('Nice, that’s saved.', 'Listo, quedó guardado.'), 2600);
   }
   updateProgress();
 }
@@ -721,69 +721,131 @@ const MONTH_ABBR_ES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oc
 // month tick per calendar month in range (thinned to every 2nd/3rd if the window is long, so labels
 // never overlap).
 // Stage colors: a port of the same NASA Harvest / Agmatix bare(A)/green-up(B)/peak(C)/senescence(D)/
-// residue(E) frame phenology.js already computes (its own header comment names the source model) - the
-// chart just never drew any of it before. Bare/residue share one neutral (phenology.js reports them
-// together as bare_periods, code 'A/E'); B/C/D come from each season's own stages[]. Palette validated
-// with the dataviz skill's validate_palette.js against this chip's real background (#e8f2e0, `.chip.done`):
-// CVD adjacent-pair and normal-vision floors both clear with room (worst pair dE 15.0/18.8, target 8/15).
-// The one deliberate exception is the bare/residue gray's chroma, which reads as gray by design - bare
-// ground has no strong hue in reality, and that's mitigated the way the skill requires: a text-labeled
-// legend, never color alone, per stage.
-const STAGE_FILL = {B: '#7ab84f', C: '#206b20', D: '#c98a1f'};
-const STAGE_OPACITY = {B: 0.5, C: 0.42, D: 0.5};
-const BARE_FILL = '#867c6d', BARE_OPACITY = 0.45;
-const NDVI_LEGEND = [[BARE_FILL, 'Bare ground', 'Suelo desnudo'], [STAGE_FILL.B, 'Green-up', 'Verdeo'],
-  [STAGE_FILL.C, 'Peak', 'Pico'], [STAGE_FILL.D, 'Drying down', 'Secado']];
-function ndviChartSvg(series, phenology) {
-  const usable = (series || []).filter(p => p.usable && p.ndvi != null);
-  if (usable.length < 2) return `<p class="hint">${esc(T('Not enough clear satellite looks to draw a chart for this window.', 'No hay suficientes lecturas satelitales claras para dibujar un gráfico en esta ventana.'))}</p>`;
-  const W = 300, H = 130, padL = 26, padR = 8, padT = 8, padB = 18;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  const t = iso => new Date(iso + 'T00:00:00Z').getTime();
-  const times = usable.map(p => t(p.date));
-  const t0 = Math.min(...times), t1 = Math.max(...times) || t0 + 1;
-  const x = tm => padL + plotW * (tm - t0) / Math.max(1, t1 - t0);
-  const xClamped = tm => Math.max(padL, Math.min(W - padR, x(tm)));
-  const y = v => padT + plotH - plotH * Math.max(0, Math.min(1, v));
-  // Linear-interpolate the drawn line's own value at an arbitrary date, so a milestone marker lands
-  // exactly on the curve rather than floating off it if the nearest real satellite look is a few days
-  // away. More than ~25 days from any usable look and the date is treated as outside the observed
-  // window - never guessed.
+// residue(E) frame phenology.js already computes (its own header comment names the source model).
+// Bare/residue share one neutral (phenology.js reports them together as bare_periods, code 'A/E');
+// B/C/D come from each season's own stages[]. Palette validated with the dataviz skill's
+// validate_palette.js against this chip's real background (#e8f2e0, `.chip.done`): CVD adjacent-pair
+// and normal-vision floors both clear with room (worst pair dE 15.0/18.8, target 8/15). The one
+// deliberate exception is the bare/residue gray's chroma, which reads as gray by design - bare ground
+// has no strong hue - mitigated the way the skill requires: a text-labeled legend, never color alone.
+const STAGE_FILL = {bare: '#867c6d', B: '#7ab84f', C: '#206b20', D: '#c98a1f'};
+const STAGE_OPACITY = {bare: 0.45, B: 0.5, C: 0.42, D: 0.5};
+const STAGE_NAME = {bare: ['Bare ground', 'Suelo desnudo'], B: ['Green-up', 'Crecimiento'], C: ['Peak', 'Pico'], D: ['Drying down', 'Secado']};
+const NDVI_DAY = 86400000;
+// A bare run shorter than this is never reported by phenology.js (its own BARE_MIN_DAYS), so a seam
+// this short between two bands is an artifact of two different thresholds meeting, and is closed.
+// Anything LONGER is a real stretch where the model detected no stage, and stays uncolored - found on
+// the first real field (Yolo County, 2026-09-29): closing every gap had painted five months of summer
+// fallow as "drying down".
+const NDVI_SEAM = 21 * NDVI_DAY;
+const ndviT = iso => Date.parse(iso + 'T00:00:00Z');
+// Dates the way a person writes them: "Nov 16, 2024" / "16 nov 2024".
+function ndviDate(iso) {
+  if (!iso) return '';
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1, d = +iso.slice(8, 10);
+  return T(`${MONTH_ABBR_EN[m]} ${d}, ${y}`, `${d} ${MONTH_ABBR_ES[m]} ${y}`);
+}
+// phenology.js marks a season 'partial' when the window cuts it off. A cut-off season whose "peak" is
+// simply the last look in the window has not peaked at all: it is still growing, and naming a peak
+// date for it would be a guess dressed as a finding.
+function ndviSeasonShape(s, ph) {
+  const last = ph && ph.obs_last;
+  const growing = !s.eos && !!s.peak_date && !!last && (ndviT(last) - ndviT(s.peak_date)) <= 10 * NDVI_DAY;
+  return {hasStart: !!s.sos, hasEnd: !!s.eos, growing, complete: !!s.sos && !!s.eos};
+}
+// Everything the chart, its legend and its tap-for-date line need, worked out once from the same data.
+function ndviLayout(series, ph) {
+  const raw = (series || []).filter(p => p.usable && p.ndvi != null && Number.isFinite(ndviT(p.date))).map(p => ({t: ndviT(p.date), date: p.date, v: p.ndvi}))
+    .sort((p, q) => p.t - q.t); // never trust arrival order: one out-of-order look used to empty the whole chart
+  if (raw.length < 2 || raw[raw.length - 1].t === raw[0].t) return null;
+  // The drawn line follows the real looks. Only a look more than 0.15 away from the median of itself
+  // and its two neighbors (a cloud or shadow the scene classifier let through - phenology.js screens
+  // the same way before it looks for seasons) is set aside, and it is still drawn, as a hollow dot.
+  const pts = raw.map((p, i) => {
+    const win = [raw[i - 1], p, raw[i + 1]].filter(Boolean).map(q => q.v).sort((a, b) => a - b);
+    const med = win[Math.floor(win.length / 2)];
+    return Math.abs(p.v - med) > 0.15 ? {...p, v: med, rawV: p.v, setAside: true} : p;
+  });
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  const seasons = (ph && ph.seasons) || [];
+  const rawBands = [];
+  for (const bp of (ph && ph.bare_periods) || []) if (bp.from && bp.to) rawBands.push({a: ndviT(bp.from), e: ndviT(bp.to), kind: 'bare'});
+  seasons.forEach(s => {
+    const sh = ndviSeasonShape(s, ph);
+    if (sh.growing) { rawBands.push({a: sh.hasStart ? ndviT(s.sos) : t0, e: t1, kind: 'B'}); return; }
+    for (const st of s.stages || []) {
+      let a = st.from ? ndviT(st.from) : null, e = st.to ? ndviT(st.to) : null;
+      if (st.code === 'B' && a == null && e != null) a = t0;   // was already green when the window opens
+      if (st.code === 'D' && a != null && e == null) e = t1;   // still drying down when the window closes
+      if (a != null && e != null && e > a && STAGE_FILL[st.code]) rawBands.push({a, e, kind: st.code}); // a stage code this chart has no color for is left undrawn
+    }
+  });
+  rawBands.sort((p, q) => p.a - q.a);
+  const bands = rawBands.map((b, i) => {
+    let a = b.a, e = b.e;
+    const next = rawBands[i + 1];
+    if (next) { if (next.a < e || next.a - e <= NDVI_SEAM) e = next.a; }
+    else if (e < t1 && t1 - e <= NDVI_SEAM) e = t1;
+    if (i === 0 && a > t0 && a - t0 <= NDVI_SEAM) a = t0;
+    a = Math.max(a, t0); e = Math.min(e, t1);
+    return e > a ? {a, e, kind: b.kind} : null;
+  }).filter(Boolean);
+  const covered = bands.reduce((sum, b) => sum + (b.e - b.a), 0);
+  // Value of the drawn line at any date, so a marker sits exactly on the curve. More than ~25 days
+  // outside the observed window the date is left unmarked, never guessed.
   const valueAt = iso => {
     if (!iso) return null;
-    const target = t(iso);
-    if (target < t0 - 25 * 86400000 || target > t1 + 25 * 86400000) return null;
+    const target = ndviT(iso);
+    if (target < t0 - 25 * NDVI_DAY || target > t1 + 25 * NDVI_DAY) return null;
     let lo = null, hi = null;
-    for (const p of usable) { const pt = t(p.date); if (pt <= target) lo = p; if (pt >= target && !hi) hi = p; }
-    if (lo && hi && lo !== hi) { const tl = t(lo.date), th = t(hi.date); return lo.ndvi + (hi.ndvi - lo.ndvi) * (target - tl) / Math.max(1, th - tl); }
-    return (lo || hi) ? (lo || hi).ndvi : null;
+    for (const p of pts) { if (p.t <= target) lo = p; if (p.t >= target && !hi) hi = p; }
+    if (lo && hi && lo !== hi) return lo.v + (hi.v - lo.v) * (target - lo.t) / Math.max(1, hi.t - lo.t);
+    return (lo || hi) ? (lo || hi).v : null;
   };
-
-  // Bands drawn first (bottom of the z-order) so gridlines and the curve show through on top. Bare
-  // periods and season stages come from two different phenology.js thresholds (an absolute NDVI cutoff
-  // for bare, a %-of-amplitude cutoff for a season's start/end), so their raw date ranges leave thin
-  // unclassified slivers between them - drawn as-is those read as a missing-data hole, not a deliberate
-  // gap. Instead, every known band (in date order, across every season) is stretched to meet the START
-  // of its neighbor, and the first/last band stretched to the plot's own edges, so the color coding is
-  // one continuous, gap-free timeline. This never changes what the model said, only removes uncolored
-  // seams between things it DID say. A stage missing a from/to (a partial/low-confidence season) is
-  // dropped before this step, so its neighbors simply meet each other across that stretch.
-  const rawBands = [
-    ...((phenology && phenology.bare_periods) || []).map(bp => ({from: bp.from, to: bp.to, fill: BARE_FILL, opacity: BARE_OPACITY})),
-    ...((phenology && phenology.seasons) || []).flatMap(s => (s.stages || []).map(st => ({from: st.from, to: st.to, fill: STAGE_FILL[st.code], opacity: STAGE_OPACITY[st.code]}))),
-  ].filter(b => b.from && b.to).sort((a, b) => t(a.from) - t(b.from));
-  const bands = rawBands.map((b, i) => {
-    const a = i === 0 ? t0 : t(b.from);
-    const bEnd = i === rawBands.length - 1 ? t1 : t(rawBands[i + 1].from);
-    if (bEnd <= t0 || a >= t1) return '';
-    const xa = xClamped(a), xb = xClamped(bEnd);
-    return xb <= xa ? '' : `<rect x="${xa.toFixed(1)}" y="${padT}" width="${(xb - xa).toFixed(1)}" height="${plotH}" fill="${b.fill}" opacity="${b.opacity}"/>`;
-  }).join('');
-
-  const d = usable.map((p, i) => `${i ? 'L' : 'M'}${x(t(p.date)).toFixed(1)},${y(p.ndvi).toFixed(1)}`).join('');
+  const markers = [];
+  seasons.forEach((s, i) => {
+    const sh = ndviSeasonShape(s, ph);
+    const add = (k, iso) => { const v = valueAt(iso); if (v != null) markers.push({k, s: i + 1, date: iso, t: ndviT(iso), v}); };
+    add('sos', s.sos);
+    if (!sh.growing) add('peak', s.peak_date);
+    if (s.secondary_peak_date) add('peak2', s.secondary_peak_date);
+    // A back-to-back double crop shares its turnover day (phenology.js sets this season's end and the
+    // next one's start to the same split point): two opposite triangles on one spot read as a blob,
+    // so the next season's start marker alone marks that day.
+    const next = seasons[i + 1];
+    if (!(next && s.eos && next.sos === s.eos)) add('eos', s.eos);
+  });
+  return {pts, t0, t1, bands, markers, kinds: [...new Set(bands.map(b => b.kind))],
+    hasUnshaded: bands.length > 0 && (t1 - t0) - covered > NDVI_SEAM, hasSetAside: pts.some(p => p.setAside),
+    hasPeak2: markers.some(m => m.k === 'peak2')};
+}
+const NDVI_MARK = {
+  sos: ['▲', 'green-up starts', 'empieza el crecimiento'],
+  peak: ['◆', 'peak greenness', 'pico de verdor'],
+  peak2: ['◇', 'second peak', 'segundo pico'],
+  eos: ['▼', 'dry-down ends', 'termina el secado'],
+};
+function ndviMarkText(k, s, iso) {
+  const m = NDVI_MARK[k];
+  return m ? `${m[0]} ${T(`Season ${s}`, `Temporada ${s}`)} - ${T(m[1], m[2])}: ${ndviDate(iso)}` : '';
+}
+function ndviChartSvg(series, phenology) {
+  const L = ndviLayout(series, phenology);
+  if (!L) return `<p class="hint">${esc(T('Not enough clear satellite looks to draw a chart for this period.', 'No hay suficientes lecturas satelitales claras para dibujar un gráfico en este período.'))}</p>`;
+  const W = 300, H = 130, padL = 26, padR = 8, padT = 8, padB = 18;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const {pts, t0, t1} = L;
+  const x = tm => Math.max(padL, Math.min(W - padR, padL + plotW * (tm - t0) / Math.max(1, t1 - t0)));
+  const y = v => padT + plotH - plotH * Math.max(0, Math.min(1, v));
+  // Bands first (bottom of the z-order) so gridlines and the curve show through on top.
+  const bands = L.bands.map(b => `<rect x="${x(b.a).toFixed(1)}" y="${padT}" width="${(x(b.e) - x(b.a)).toFixed(1)}" height="${plotH}" fill="${STAGE_FILL[b.kind]}" opacity="${STAGE_OPACITY[b.kind]}"/>`).join('');
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const setAside = pts.filter(p => p.setAside).map(p => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.rawV).toFixed(1)}" r="2.2" fill="none" stroke="#7a7a6a" stroke-width="1"/>`).join('');
   const yTicks = [0, 0.5, 1].map(v => `<line x1="${padL}" x2="${W - padR}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#d8d8c8" stroke-width="1"/>` +
     `<text x="${padL - 4}" y="${(y(v) + 3).toFixed(1)}" font-size="9" fill="#5f6350" text-anchor="end">${v.toFixed(1)}</text>`).join('');
-  // One label per month boundary crossed, thinned so consecutive labels stay readably apart.
+  // One label per month boundary crossed, thinned so consecutive labels stay readably apart. The window
+  // usually spans two calendar years, so the first label and the first label of each new year carry
+  // the year - without it "Nov" appears twice and nothing says which is which.
   const monthMarks = [];
   const d0 = new Date(t0), d1 = new Date(t1);
   let cursor = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1));
@@ -793,54 +855,83 @@ function ndviChartSvg(series, phenology) {
   }
   const monthSpan = (d1.getUTCFullYear() - d0.getUTCFullYear()) * 12 + (d1.getUTCMonth() - d0.getUTCMonth()) + 1;
   const everyNth = monthSpan > 8 ? 3 : monthSpan > 5 ? 2 : 1;
+  let lastYear = null;
   const xTicks = monthMarks.filter((_, i) => i % everyNth === 0).map(tm => {
-    const dt = new Date(tm);
-    const label = T(MONTH_ABBR_EN[dt.getUTCMonth()], MONTH_ABBR_ES[dt.getUTCMonth()]);
-    const xp = x(tm).toFixed(1);
+    const dt = new Date(tm), yr = dt.getUTCFullYear();
+    let label = T(MONTH_ABBR_EN[dt.getUTCMonth()], MONTH_ABBR_ES[dt.getUTCMonth()]);
+    if (yr !== lastYear) { label += ` '${String(yr).slice(2)}`; lastYear = yr; }
+    const xv = x(tm), xp = xv.toFixed(1);
+    const anchor = xv > W - 20 ? 'end' : xv < 20 ? 'start' : 'middle';
     return `<line x1="${xp}" x2="${xp}" y1="${padT}" y2="${padT + plotH}" stroke="#eeeede" stroke-width="1"/>` +
-      `<text x="${xp}" y="${H - 4}" font-size="9" fill="#5f6350" text-anchor="middle">${esc(label)}</text>`;
+      `<text x="${xp}" y="${H - 4}" font-size="9" fill="#5f6350" text-anchor="${anchor}">${esc(label)}</text>`;
   }).join('');
-
-  // Milestone markers - shape-coded, not just color-coded, so green-up/peak/dry-down stay tellable
-  // apart under colorblindness: upward triangle = green-up (sos), diamond = peak, downward triangle =
-  // dry-down (eos). These are the exact three dates the text below already names and the "Use as
-  // planting/harvest date" buttons already act on - now visible on the chart itself, not only in a
-  // sentence below it. A cream halo keeps them legible sitting on top of a stage band.
-  const tri = (cx, cy, up) => `M${cx.toFixed(1)},${(cy + (up ? -4.2 : 4.2)).toFixed(1)} L${(cx - 4.2).toFixed(1)},${(cy + (up ? 4.2 : -4.2)).toFixed(1)} L${(cx + 4.2).toFixed(1)},${(cy + (up ? 4.2 : -4.2)).toFixed(1)} Z`;
-  const diamond = (cx, cy) => `M${cx.toFixed(1)},${(cy - 4.4).toFixed(1)} L${(cx + 4.4).toFixed(1)},${cy.toFixed(1)} L${cx.toFixed(1)},${(cy + 4.4).toFixed(1)} L${(cx - 4.4).toFixed(1)},${cy.toFixed(1)} Z`;
-  const marker = path => `<path d="${path}" fill="#3f7d3f" stroke="#fbfbf5" stroke-width="1"/>`;
-  const seasonsArr = (phenology && phenology.seasons) || [];
-  const milestones = seasonsArr.flatMap((s, i) => {
-    const add = (iso, shape) => { const v = valueAt(iso); if (v == null) return ''; const px = xClamped(t(iso)), py = y(v);
-      return marker(shape === 'up' ? tri(px, py, true) : shape === 'down' ? tri(px, py, false) : diamond(px, py)); };
-    // A back-to-back double-crop season shares its exact turnover day (phenology.js sets THIS season's
-    // eos and the NEXT one's sos to the same split point when there's no real gap between them) - two
-    // opposite-facing triangles at the same spot would draw on top of each other, not read as two
-    // markers. The next season's green-up triangle alone is enough to mark that shared day.
-    const next = seasonsArr[i + 1];
-    const sharedTurnover = next && s.eos && next.sos === s.eos;
-    return [add(s.sos, 'up'), add(s.peak_date, 'diamond'), sharedTurnover ? '' : add(s.eos, 'down')].filter(Boolean);
+  // Milestone markers - shape-coded, never color alone: up triangle = green-up starts, diamond = peak,
+  // hollow diamond = a second peak inside the same season, down triangle = dry-down ends. Each carries
+  // its date: hover shows it, and a tap anywhere on the chart picks the nearest marker within reach,
+  // because a 4-unit shape is far too small a target for a thumb.
+  const shape = (k, cx, cy) => {
+    const r = k === 'peak2' ? 3.3 : 4.3;
+    if (k === 'sos' || k === 'eos') { const up = k === 'sos' ? -1 : 1; return `M${cx.toFixed(1)},${(cy + up * r).toFixed(1)} L${(cx - r).toFixed(1)},${(cy - up * r).toFixed(1)} L${(cx + r).toFixed(1)},${(cy - up * r).toFixed(1)} Z`; }
+    return `M${cx.toFixed(1)},${(cy - r).toFixed(1)} L${(cx + r).toFixed(1)},${cy.toFixed(1)} L${cx.toFixed(1)},${(cy + r).toFixed(1)} L${(cx - r).toFixed(1)},${cy.toFixed(1)} Z`;
+  };
+  const markers = L.markers.map(m => {
+    const cx = x(m.t), cy = y(m.v), hollow = m.k === 'peak2';
+    return `<g class="ndvi-mk" data-k="${m.k}" data-s="${m.s}" data-d="${esc(m.date)}" data-x="${cx.toFixed(1)}" data-y="${cy.toFixed(1)}"><title>${esc(ndviMarkText(m.k, m.s, m.date))}</title>` +
+      `<path d="${shape(m.k, cx, cy)}" fill="${hollow ? '#fbfbf5' : '#3f7d3f'}" stroke="${hollow ? '#3f7d3f' : '#fbfbf5'}" stroke-width="${hollow ? 1.3 : 1}"/></g>`;
   }).join('');
-  const label = milestones ? T('Satellite greenness (NDVI) over time, with stage colors and green-up/peak/dry-down markers', 'Verdor satelital (NDVI) a lo largo del tiempo, con colores de etapa y marcadores de verdeo/pico/secado')
+  const label = L.markers.length ? T('Satellite greenness (NDVI) over time, with stage colors and season markers', 'Verdor satelital (NDVI) a lo largo del tiempo, con colores de etapa y marcadores de temporada')
     : T('Satellite greenness (NDVI) over time', 'Verdor satelital (NDVI) a lo largo del tiempo');
   return `<svg viewBox="0 0 ${W} ${H}" class="ndvi-svg" role="img" aria-label="${esc(label)}">` +
-    `${bands}${yTicks}${xTicks}<path d="${d}" fill="none" stroke="#3f7d3f" stroke-width="1.5"/>${milestones}` +
+    `${bands}${yTicks}${xTicks}<path d="${d}" fill="none" stroke="#3f7d3f" stroke-width="1.5" stroke-linejoin="round"/>${setAside}${markers}` +
     `<line x1="${padL}" x2="${padL}" y1="${padT}" y2="${padT + plotH}" stroke="#5f6350" stroke-width="1"/>` +
     `<line x1="${padL}" x2="${W - padR}" y1="${padT + plotH}" y2="${padT + plotH}" stroke="#5f6350" stroke-width="1"/></svg>`;
 }
-function ndviLegendHtml(ph) {
-  if (!ph || !ph.seasons || !ph.seasons.length) return '';
-  return `<div class="ndvi-legend hint fh">${NDVI_LEGEND.map(([hex, en, es]) =>
-    `<span class="ndvi-swatch" style="background:${hex}"></span>${esc(T(en, es))}`).join(' &nbsp; ')}</div>`;
+// The legend names only what is actually on this chart: a color that does not appear gets no entry.
+function ndviLegendHtml(series, ph) {
+  const L = ndviLayout(series, ph);
+  if (!L || !L.bands.length) return '';
+  const key = inner => `<span class="ndvi-key">${inner}</span>`;
+  const items = ['bare', 'B', 'C', 'D'].filter(k => L.kinds.includes(k)).map(k =>
+    key(`<span class="ndvi-swatch" style="background:${STAGE_FILL[k]}"></span>${esc(T(STAGE_NAME[k][0], STAGE_NAME[k][1]))}`));
+  if (L.hasUnshaded) items.push(key(`<span class="ndvi-swatch ndvi-none"></span>${esc(T('No color: no stage detected', 'Sin color: no se detectó ninguna etapa'))}`));
+  const marks = [];
+  if (L.markers.length) marks.push(key(esc(T('▲ start, ◆ peak, ▼ end of a season', '▲ inicio, ◆ pico, ▼ fin de una temporada'))));
+  if (L.hasPeak2) marks.push(key(esc(T('◇ second peak in the same season', '◇ segundo pico en la misma temporada'))));
+  if (L.hasSetAside) marks.push(key(esc(T('○ look set aside (likely cloud or shadow)', '○ lectura descartada (probable nube o sombra)'))));
+  return `<div class="ndvi-legend hint fh">${items.join('')}</div>` + (marks.length ? `<div class="ndvi-legend hint fh">${marks.join('')}</div>` : '');
 }
+// Only seasons that both start and end inside the window count toward "how many crops". The window
+// runs about 15 months (October before the harvest year through December of it), so it routinely
+// catches the start of NEXT year's crop at its edge - found on the first real field, where one winter
+// crop plus the first weeks of the next one had been announced as "two plantings this year".
 const NDVI_PATTERN_TEXT = {
-  double: ['This field greened up twice this year - likely two plantings.', 'Este lote reverdeció dos veces este año - probablemente dos siembras.'],
-  'multi-cut/perennial': ['This field greened up several times this year - typical of hay, forage, or a crop that gets cut more than once.', 'Este lote reverdeció varias veces este año - típico de heno, forraje, o un cultivo que se corta más de una vez.'],
-  multiple: ['This field shows more than one growing cycle this year.', 'Este lote muestra más de un ciclo de crecimiento este año.'],
+  double: ['Two separate growing cycles show up in this period. That can be a double crop, or a winter cover followed by a summer crop.',
+    'En este período se ven dos ciclos de crecimiento separados. Puede ser un doble cultivo, o un cultivo de cobertura de invierno seguido de un cultivo de verano.'],
+  multi: ['Several short growing cycles show up in this period, the pattern of hay, forage, or another crop that is cut more than once.',
+    'En este período se ven varios ciclos cortos de crecimiento, el patrón de heno, forraje u otro cultivo que se corta más de una vez.'],
+  multiple: ['More than two growing cycles show up in this period.', 'En este período se ven más de dos ciclos de crecimiento.'],
 };
 function ndviPatternHtml(ph) {
-  const pair = ph && NDVI_PATTERN_TEXT[ph.pattern];
+  if (!ph || !ph.seasons) return '';
+  const complete = ph.seasons.filter(s => s.sos && s.eos);
+  const short = complete.filter(s => s.length_days != null && s.length_days < 75).length;
+  const pair = complete.length >= 3 && short >= 2 ? NDVI_PATTERN_TEXT.multi : complete.length === 2 ? NDVI_PATTERN_TEXT.double : complete.length >= 3 ? NDVI_PATTERN_TEXT.multiple : null;
   return pair ? `<div class="hint fh"><b>${esc(T(pair[0], pair[1]))}</b></div>` : '';
+}
+const NDVI_CONF = {high: ['confidence: high', 'confianza: alta'], medium: ['confidence: medium', 'confianza: media'], low: ['confidence: low', 'confianza: baja']};
+// One sentence per season, in the same words the chart's legend and markers use, so the text and the
+// picture can be read against each other. (The old sentence said a season "starts drying down" on the
+// date the model gives for the END of the dry-down.)
+function ndviSeasonText(s, ph) {
+  const sh = ndviSeasonShape(s, ph);
+  const start = sh.hasStart ? T(`green-up starts around ${ndviDate(s.sos)}`, `el crecimiento empieza alrededor del ${ndviDate(s.sos)}`)
+    : T('already green at the start of this period', 'ya estaba verde al inicio de este período');
+  if (sh.growing) return `${start}; ${T('still growing at the end of this period', 'seguía creciendo al final de este período')}`;
+  const peak = s.peak_date ? T(`peak around ${ndviDate(s.peak_date)}`, `pico alrededor del ${ndviDate(s.peak_date)}`) : '';
+  const end = sh.hasEnd ? T(`dry-down ends around ${ndviDate(s.eos)}`, `el secado termina alrededor del ${ndviDate(s.eos)}`)
+    : T('still drying down at the end of this period', 'seguía secándose al final de este período');
+  const conf = NDVI_CONF[s.confidence];
+  return [start, peak, end].filter(Boolean).join(', ') + (conf ? ` (${T(conf[0], conf[1])})` : '');
 }
 function ndviBannerHtml() {
   if (ndviState.status === 'idle') {
@@ -855,20 +946,24 @@ function ndviBannerHtml() {
       `<button type="button" class="ghost" id="ndvi-load">${esc(T('Try again', 'Intentar de nuevo'))}</button>`;
   }
   const d = ndviState.data, ph = d && d.phenology;
+  const layout = ndviLayout(d && d.series, ph);
+  // The axis runs 0 to 1 with no unit a grower has ever been given; one line says what it measures.
+  const caption = layout ? `<div class="hint fh">${esc(T('How green this field looked from the satellite (0 = bare soil, 1 = dense green crop).', 'Lo verde que se veía este lote desde el satélite (0 = suelo desnudo, 1 = cultivo verde y denso).'))}</div>` : '';
   const chart = ndviChartSvg(d && d.series, ph);
-  const legendHtml = ndviLegendHtml(ph);
+  const tipHtml = layout && layout.markers.length ? `<div class="ndvi-tip hint fh" aria-live="polite">${esc(T('Tap a marker on the chart to see its date.', 'Toque un marcador del gráfico para ver su fecha.'))}</div>` : '';
+  const legendHtml = ndviLegendHtml(d && d.series, ph);
   const patternHtml = ndviPatternHtml(ph);
   let seasonHtml = '';
   if (ph && ph.seasons && ph.seasons.length) {
     // "Senescence" is the model's own vocabulary (phenology.js), not a grower's - plain language here
-    // is "starts drying down," the phrase growers actually use for a crop turning at the end of a
+    // is "drying down," the phrase growers actually use for a crop turning at the end of a
     // season. The model cannot tell a cash crop's season from a cover crop's - both just look like
     // green-up-to-dry-down to a satellite - so every season offers buttons for BOTH, and cover crop's
     // two extra buttons only appear once the grower has already said yes to a cover crop; the grower
     // is the one who knows which season on the chart was which crop.
     const coverYes = document.getElementById('q-management-0-coverCrop')?.value === 'Yes';
     const dateBtn = (field, date, en, es) => date ? `<button type="button" class="ghost small" data-act="use-ndvi-date" data-field="${esc(field)}" data-date="${esc(date)}">${esc(T(en, es))}</button>` : '';
-    seasonHtml = ph.seasons.map((s, i) => `<div class="hint fh"><b>${esc(T(`Season ${i + 1}`, `Temporada ${i + 1}`))}</b>: ${esc(T(`greening up around ${s.sos || '?'}, peak around ${s.peak_date || '?'}, starts drying down around ${s.eos || '?'}`, `verdeo alrededor de ${s.sos || '?'}, pico alrededor de ${s.peak_date || '?'}, empieza a secarse alrededor de ${s.eos || '?'}`))} (${esc(s.confidence)})</div>` +
+    seasonHtml = ph.seasons.map((s, i) => `<div class="hint fh"><b>${esc(T(`Season ${i + 1}`, `Temporada ${i + 1}`))}</b>: ${esc(ndviSeasonText(s, ph))}</div>` +
       `<div class="chip-actions">${dateBtn('plantDate', s.sos, 'Use as planting date', 'Usar como fecha de siembra')}${dateBtn('harvestDate', s.eos, 'Use as harvest date', 'Usar como fecha de cosecha')}` +
       (coverYes ? `${dateBtn('coverPlantDate', s.sos, 'Use as cover crop planting date', 'Usar como fecha de siembra del cultivo de cobertura')}${dateBtn('coverEndDate', s.eos, 'Use as cover crop termination date', 'Usar como fecha de terminación del cultivo de cobertura')}` : '') +
       `</div>`
@@ -879,16 +974,16 @@ function ndviBannerHtml() {
     // own date range) - surface that instead of throwing it away, and give a farmer-facing reason for
     // each case rather than the model's own internal one.
     const n = ph.n_obs, first = ph.obs_first, last = ph.obs_last;
-    const range = (first && last) ? T(`(${first} to ${last})`, `(${first} a ${last})`) : '';
+    const range = (first && last) ? T(`(${ndviDate(first)} to ${ndviDate(last)})`, `(${ndviDate(first)} a ${ndviDate(last)})`) : '';
     seasonHtml = ph.reason
       ? `<div class="hint fh">${esc(T(
-          `Only found ${n} cloud-free satellite look${n === 1 ? '' : 's'} ${range} - not enough to find a green-up-to-harvest pattern. Common with a lot of cloud cover, or a short date range. Try widening the harvest year above, or check back after more clear days.`,
-          `Solo se encontraron ${n} lectura${n === 1 ? '' : 's'} satelital${n === 1 ? '' : 'es'} sin nubes ${range} - no alcanza para detectar un patrón de siembra a cosecha. Es común con mucha nubosidad, o un rango de fechas corto. Pruebe ampliar el año de cosecha arriba, o vuelva a intentar más adelante.`))}</div>`
+          `Only found ${n} cloud-free satellite look${n === 1 ? '' : 's'} ${range} - not enough to find a crop cycle, from green-up to harvest. Common with a lot of cloud cover, or a short date range. Try widening the harvest year above, or check back after more clear days.`,
+          `Solo se ${n === 1 ? 'encontró' : 'encontraron'} ${n} lectura${n === 1 ? '' : 's'} satelital${n === 1 ? '' : 'es'} sin nubes ${range} - no alcanza para detectar el ciclo del cultivo, del crecimiento a la cosecha. Es común con mucha nubosidad, o un rango de fechas corto. Pruebe ampliar el año de cosecha arriba, o vuelva a intentar más adelante.`))}</div>`
       : `<div class="hint fh">${esc(T(
-          `Found ${n} cloud-free looks ${range}, but no clear green-up-to-harvest pattern in that window. This is normal if the crop has not finished its cycle yet, or on ground that stays green year-round (pasture, alfalfa, orchard).`,
-          `Se encontraron ${n} lecturas sin nubes ${range}, pero ningún patrón claro de siembra a cosecha en esa ventana. Es normal si el cultivo todavía no terminó su ciclo, o en terreno que se mantiene verde todo el año (pastura, alfalfa, huerto).`))}</div>`;
+          `Found ${n} cloud-free look${n === 1 ? '' : 's'} ${range}, but no clear crop cycle, from green-up to harvest, in that period. This is normal if the crop has not finished its cycle yet, or on ground that stays green year-round (pasture, alfalfa, orchard).`,
+          `Se ${n === 1 ? 'encontró' : 'encontraron'} ${n} lectura${n === 1 ? '' : 's'} sin nubes ${range}, pero ningún ciclo claro del cultivo, del crecimiento a la cosecha, en ese período. Es normal si el cultivo todavía no terminó su ciclo, o en terreno que se mantiene verde todo el año (pastura, alfalfa, huerto).`))}</div>`;
   }
-  return `<div class="chip done">${chipHead()}${chart}${legendHtml}${patternHtml}${seasonHtml}<div class="hint fh">${esc(T('Modeled from Sentinel-2 satellite data, not a field record - dates are week-scale estimates.', 'Modelado a partir de datos satelitales Sentinel-2, no un registro de campo - las fechas son estimaciones aproximadas.'))}</div></div>`;
+  return `<div class="chip done">${chipHead()}${caption}${chart}${tipHtml}${legendHtml}${patternHtml}${seasonHtml}<div class="hint fh">${esc(T('Modeled from Sentinel-2 satellite data, not a field record - dates are week-scale estimates.', 'Modelado a partir de datos satelitales Sentinel-2, no un registro de campo - las fechas son estimaciones aproximadas.'))}</div></div>`;
 }
 function renderNdviBanner() { const b = $('#ndvi-banner'); if (b) b.innerHTML = ndviBannerHtml(); }
 langHooks.push(renderNdviBanner);
@@ -934,6 +1029,19 @@ async function loadNdvi() {
 }
 document.addEventListener('click', e => {
   if (e.target.closest('#ndvi-load')) loadNdvi();
+  const chartSvg = e.target.closest('.ndvi-svg');
+  if (chartSvg) {
+    const box = chartSvg.getBoundingClientRect(), vb = chartSvg.viewBox.baseVal;
+    const px = (e.clientX - box.left) * vb.width / Math.max(1, box.width), py = (e.clientY - box.top) * vb.height / Math.max(1, box.height);
+    let mk = null, reach = 18; // viewBox units, about a thumb's width on a phone
+    chartSvg.querySelectorAll('.ndvi-mk').forEach(m => { const d = Math.hypot(+m.dataset.x - px, +m.dataset.y - py); if (d < reach) { reach = d; mk = m; } });
+    if (mk) {
+      const tip = chartSvg.parentElement.querySelector('.ndvi-tip');
+      chartSvg.querySelectorAll('.ndvi-mk.on').forEach(m => m.classList.remove('on'));
+      mk.classList.add('on');
+      if (tip) tip.textContent = ndviMarkText(mk.dataset.k, mk.dataset.s, mk.dataset.d);
+    }
+  }
   const b = e.target.closest('[data-act="use-ndvi-date"]');
   if (b) {
     const el = document.getElementById(`q-management-0-${b.dataset.field}`);
@@ -1084,7 +1192,7 @@ function download(filename, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 $('#save-kml').onclick = () => {
-  if (ring.length < 3) { showToast(T('Draw the boundary on the map first.', 'Primero dibuje el perímetro en el mapa o use Recorrer el perímetro.')); return; }
+  if (ring.length < 3) { showToast(T('Draw the boundary on the map first, or use Walk perimeter.', 'Primero dibuje el perímetro en el mapa o use Recorrer el perímetro.')); return; }
   const closed = [...ring, ring[0]];
   const name = $('#q-farmname').value || 'Field boundary';
   const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>` +
@@ -1546,7 +1654,7 @@ function renderReport() {
   const ndviEl = $('#report-ndvi');
   if (ndviEl) {
     ndviEl.innerHTML = ndviState.status === 'done' && ndviState.data
-      ? `<h2>${esc(T('Satellite greenness (NDVI)', 'Verdor satelital (NDVI)'))}</h2>${ndviChartSvg(ndviState.data.series, ndviState.data.phenology)}${ndviLegendHtml(ndviState.data.phenology)}`
+      ? `<h2>${esc(T('Satellite greenness (NDVI)', 'Verdor satelital (NDVI)'))}</h2>${ndviChartSvg(ndviState.data.series, ndviState.data.phenology)}${ndviLegendHtml(ndviState.data.series, ndviState.data.phenology)}${ndviPatternHtml(ndviState.data.phenology)}${((ndviState.data.phenology && ndviState.data.phenology.seasons) || []).map((s, i) => `<p><b>${esc(T(`Season ${i + 1}`, `Temporada ${i + 1}`))}</b>: ${esc(ndviSeasonText(s, ndviState.data.phenology))}</p>`).join('')}`
       : '';
   }
   $('#report-answers').innerHTML = reportAnswersHtml(b.answers, b.noneApplied);

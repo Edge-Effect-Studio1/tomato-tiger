@@ -166,8 +166,13 @@
   .chip.loading,.chip.quiet{background:var(--white);border-style:dashed;color:var(--muted)}
   .chip .chip-actions{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
   .ndvi-svg{width:100%;max-width:280px;height:auto;display:block;margin:6px 0}
-  .ndvi-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 8px}
-  .ndvi-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:3px;vertical-align:-1px;border:1px solid rgba(0,0,0,.15)}
+  .ndvi-legend{display:flex;flex-wrap:wrap;align-items:center;gap:3px 12px;margin:0 0 6px}
+  .ndvi-key{display:inline-block}
+  .ndvi-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px;border:1px solid rgba(0,0,0,.15)}
+  .ndvi-swatch.ndvi-none{background:transparent;border:1px dashed #7a7a6a}
+  .ndvi-svg{cursor:pointer}
+  .ndvi-mk.on path{stroke:#193B0A;stroke-width:1.8}
+  .ndvi-tip{font-weight:600;color:var(--ink);margin:0 0 6px}
   .ndvi-banner{margin:0 0 12px}
   .chip button{padding:8px 14px;min-height:40px;font-size:13.5px}
   .chip.done{background:#e8f2e0;border-color:#b9d3a8}
@@ -314,7 +319,7 @@
   <div class="card">
     <h2><span data-l="en">About you</span><span data-l="es">Sobre usted</span></h2>
     <div class="qgrid">
-      <div class="field"><label class="req" for="q-farmname"><span data-l="en">Grower / farm name</span><span data-l="es">Nombre del productor / finca</span></label>
+      <div class="field"><label class="req" for="q-farmname"><span data-l="en">Grower / farm name</span><span data-l="es">Nombre del productor / de la finca</span></label>
         <input id="q-farmname" required autocomplete="organization"></div>
       <div class="field"><label for="q-fieldname"><span data-l="en">Field name (optional)</span><span data-l="es">Nombre del lote (opcional)</span></label>
         <input id="q-fieldname" data-ph-en="Any name you use for this field" data-ph-es="El nombre que usted le da a este lote" placeholder="Any name you use for this field"></div>
@@ -338,7 +343,7 @@
     <h2><span data-l="en">Field boundary</span><span data-l="es">Perímetro del lote</span> <span style="color:var(--bad)">*</span></h2>
     <p class="sec-why"><span data-l="en">The boundary shows exactly which land this survey describes. We use it to work out the field's size, and to suggest answers from public soil and satellite records for you to check.</span><span data-l="es">El perímetro muestra a qué lote se refiere esta encuesta. Con él calculamos la superficie y le sugerimos algunas respuestas, tomadas de mapas públicos de suelo y de satélite. Usted las revisa y las corrige.</span></p>
     <p class="hint"><span data-l="en">A field is one plot you manage as a single unit. Start with the field you know best, ideally one planted to soybean, safflower or sunflower. You can send other fields afterward.</span><span data-l="es">Un lote es una parcela de cultivo que usted maneja como una sola unidad. Empiece por el lote que mejor conozca, de preferencia uno sembrado con soja, cártamo o girasol. Después puede enviar otros lotes.</span></p>
-    <p><span data-l="en"><b>Tap the corners of your field on the map</b>, one by one, going around the edge. Drag a point to move it. Tap a point to remove it. No signal or no map? Use <b>Walk perimeter</b> and walk the edge with your phone's GPS.</span><span data-l="es"><b>Toque las esquinas de su lote en el mapa</b>, una por una, siguiendo el borde. Arrastre un punto para moverlo. Toque un punto para quitarlo. ¿Sin señal o sin mapa? Use <b>Recorrer el perímetro</b> y camine el borde con el GPS de su celular.</span></p>
+    <p><span data-l="en"><b>Tap the corners of your field on the map</b>, one by one, going around the edge. Drag a point to move it. Tap a point to remove it. No signal or no map? Use <b>Walk perimeter</b> and walk the edge with your phone's GPS.</span><span data-l="es"><b>Toque las esquinas de su lote en el mapa</b>, una por una, siguiendo el borde. Arrastre un punto para moverlo. Toque un punto para quitarlo. ¿Sin señal o sin mapa? Use <b>Recorrer el perímetro</b> y camine el borde con el GPS de su teléfono.</span></p>
     <div class="searchrow">
       <input id="geo-q" data-ph-en="Search a town or address" data-ph-es="Buscar un pueblo o una dirección" placeholder="Search a town or address" aria-label="Search">
       <button id="geo-go" class="ghost"><span data-l="en">Search</span><span data-l="es">Buscar</span></button>
@@ -363,7 +368,7 @@
     <div class="uploadrow">
       <label class="uplabel" for="upload-boundary"><span data-l="en">Or upload an existing boundary (KML or GeoJSON)</span><span data-l="es">O suba un perímetro que ya tenga (KML o GeoJSON)</span></label>
       <input type="file" id="upload-boundary" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json">
-      <p class="hint"><span data-l="en">Shapefiles (.shp) are not supported. In QGIS, ArcGIS or Google Earth, export the boundary as KML or GeoJSON and upload that file.</span><span data-l="es">No se aceptan archivos Shapefile (.shp). En QGIS, ArcGIS o Google Earth, exporte el límite como KML o GeoJSON y suba ese archivo.</span></p>
+      <p class="hint"><span data-l="en">Shapefiles (.shp) are not supported. In QGIS, ArcGIS or Google Earth, export the boundary as KML or GeoJSON and upload that file.</span><span data-l="es">No se aceptan archivos Shapefile (.shp). En QGIS, ArcGIS o Google Earth, exporte el perímetro como KML o GeoJSON y suba ese archivo.</span></p>
     </div>
     <details class="more">
       <summary><span data-l="en">More options</span><span data-l="es">Más opciones</span></summary>
@@ -437,7 +442,7 @@
   </div>
   <h1 id="report-title"></h1>
   <p class="hint"><span data-l="en">Modeled from public satellite and soil maps where noted - a starting point, not a lab result.</span><span data-l="es">Modelado a partir de mapas satelitales y de suelo públicos donde se indica - un punto de partida, no un resultado de laboratorio.</span></p>
-  <h2><span data-l="en">Field boundary</span><span data-l="es">Límite del lote</span></h2>
+  <h2><span data-l="en">Field boundary</span><span data-l="es">Perímetro del lote</span></h2>
   <div class="rep-maps">
     <div><canvas id="report-map-close" width="340" height="260"></canvas><p class="hint"><span data-l="en">This field, with nearby streams and roads</span><span data-l="es">Este lote, con arroyos y caminos cercanos</span></p></div>
     <div><canvas id="report-map-wide" width="340" height="260"></canvas><p class="hint"><span data-l="en">The wider area around it</span><span data-l="es">La zona más amplia alrededor</span></p></div>

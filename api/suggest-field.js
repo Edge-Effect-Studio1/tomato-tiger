@@ -172,7 +172,7 @@ const WRB = {
   Acrisols: ['strongly weathered, acidic clay soil of the humid tropics; naturally low fertility', 'suelo arcilloso ácido muy meteorizado de trópicos húmedos; baja fertilidad natural'],
   Albeluvisols: ['acidic soil with a pale, leached upper layer over clay; cool, wet climates', 'suelo ácido con capa superior pálida y lavada sobre arcilla; climas fríos y húmedos'],
   Alisols: ['acidic clay soil with aluminum toxicity risk; humid climates', 'suelo arcilloso ácido con riesgo de toxicidad por aluminio; climas húmedos'],
-  Andosols: ['young volcanic-ash soil; light and fertile, holds phosphorus tightly', 'suelo joven de ceniza volcánica; liviano y fértil, retiene mucho el fósforo'],
+  Andosols: ['young volcanic-ash soil; light and fertile, holds phosphorus tightly', 'suelo joven de ceniza volcánica; liviano y fértil, retiene fuertemente el fósforo'],
   Arenosols: ['sandy soil with low water and nutrient retention', 'suelo arenoso con baja retención de agua y nutrientes'],
   Calcisols: ['soil with a lime (calcium carbonate) layer, typical of dry climates', 'suelo con una capa de cal (carbonato de calcio), típico de climas secos'],
   Cambisols: ['young, moderately developed soil; common and generally good for farming', 'suelo joven, moderadamente desarrollado; común y por lo general bueno para cultivar'],
@@ -180,7 +180,7 @@ const WRB = {
   Cryosols: ['permanently frozen ground', 'suelo permanentemente congelado'],
   Durisols: ['dry-climate soil with a hardened silica layer', 'suelo de clima seco con una capa endurecida de sílice'],
   Ferralsols: ['very old, deeply weathered red or yellow tropical soil; low nutrient reserves', 'suelo tropical rojo o amarillo muy antiguo y meteorizado; pocas reservas de nutrientes'],
-  Fluvisols: ['young soil on river floodplains; layered sediments, often fertile', 'suelo joven de llanuras de inundación; sedimentos en capas, a menudo fértil'],
+  Fluvisols: ['young soil on river floodplains; layered sediments, often fertile', 'suelo joven de llanuras de inundación, con sedimentos en capas; a menudo fértil'],
   Gleysols: ['waterlogged soil with grey or blue colors; needs drainage', 'suelo anegado de colores grises o azulados; necesita drenaje'],
   Gypsisols: ['dry-climate soil with gypsum accumulation', 'suelo de clima seco con acumulación de yeso'],
   Histosols: ['peat or organic soil formed in wet conditions', 'suelo orgánico o turboso formado en condiciones húmedas'],
@@ -227,7 +227,7 @@ async function soilSSURGO(lat, lon) {
   return {
     available: true, source: 'ssurgo', value, confidence: 'high',
     label: `${value}${bits.length ? ' - ' + bits.join(', ') : ''}. USDA soil survey (SSURGO).${numsEn}`,
-    labelEs: `${value}${bits.length ? ' - drenaje: ' + bits.join(', ') : ''}. Estudio de suelos del USDA (SSURGO).${numsEs}`,
+    labelEs: `${value}${bits.length ? ' - drenaje: ' + bits.map(b => DRAINAGE_ES[b] || b).join(', ') : ''}. Estudio de suelos del USDA (SSURGO).${numsEs}`,
     detail: {
       compname, taxorder, drainage,
       clayPct: clay == null ? null : +clay, sandPct: sand == null ? null : +sand, siltPct: silt == null ? null : +silt,
@@ -236,12 +236,19 @@ async function soilSSURGO(lat, lon) {
   };
 }
 
+// SSURGO drainage classes, in the wording USDA's own Spanish-language soil surveys use.
+const DRAINAGE_ES = {
+  'excessively drained': 'excesivamente drenado', 'somewhat excessively drained': 'algo excesivamente drenado', 'well drained': 'bien drenado',
+  'moderately well drained': 'moderadamente bien drenado', 'somewhat poorly drained': 'algo pobremente drenado', 'poorly drained': 'pobremente drenado',
+  'very poorly drained': 'muy pobremente drenado', 'subaqueous': 'subacuático',
+};
 // USDA soil texture triangle -> class name [English, Spanish]. Clay/sand/silt in percent (any total; it is
 // rescaled to 100). Returns null only if the inputs are missing.
 const TEXTURE_ES = {
-  'sand': 'arenoso', 'loamy sand': 'areno franco', 'sandy loam': 'franco arenoso', 'loam': 'franco', 'silt loam': 'franco limoso',
-  'silt': 'limoso', 'sandy clay loam': 'franco arcillo arenoso', 'clay loam': 'franco arcilloso', 'silty clay loam': 'franco arcillo limoso',
-  'sandy clay': 'arcillo arenoso', 'silty clay': 'arcillo limoso', 'clay': 'arcilloso',
+  // feminine: every use follows the noun "textura"
+  'sand': 'arenosa', 'loamy sand': 'arenosa franca', 'sandy loam': 'franco arenosa', 'loam': 'franca', 'silt loam': 'franco limosa',
+  'silt': 'limosa', 'sandy clay loam': 'franco arcillo arenosa', 'clay loam': 'franco arcillosa', 'silty clay loam': 'franco arcillo limosa',
+  'sandy clay': 'arcillo arenosa', 'silty clay': 'arcillo limosa', 'clay': 'arcillosa',
 };
 function textureClass(clay, sand, silt) {
   if ([clay, sand, silt].some(v => v == null || !Number.isFinite(v))) return null;
@@ -564,7 +571,7 @@ function summarize(landuse) {
     es = `Según ${srcEs}, este lote parece haber cambiado de uso desde ${EARLIEST_YEAR}. Son estimaciones de mapas públicos, no un registro de lo que usted hizo.`;
   } else {
     en = `Based on ${srcEn}, no land-use change was detected since ${EARLIEST_YEAR}${cur ? ` (most recent state: ${labelEn(cur)})` : ''}. If this land was first cleared or plowed from native grassland, native forest or pasture in the last 20 years, please add it below.`;
-    es = `Según ${srcEs}, no se detectó cambio de uso del suelo desde ${EARLIEST_YEAR}${cur ? ` (estado más reciente: ${labelEs(cur)})` : ''}. Si en los últimos 20 años esta tierra se desmontó o aró por primera vez desde pastizal nativo, monte o bosque nativo, o pastura, agregue ese cambio abajo.`;
+    es = `Según ${srcEs}, no se detectó cambio de uso del suelo desde ${EARLIEST_YEAR}${cur ? ` (estado más reciente: ${labelEs(cur)})` : ''}. Si en los últimos 20 años esta tierra se desmontó o aró por primera vez desde pastizal nativo, bosque o monte nativo o pastura, agregue ese cambio abajo.`;
   }
   if (landuse.coarse) { en += ' Maps before 2017 are 300 m (about 22 acres) per pixel, so small fields may be misread.'; es += ' Los mapas anteriores a 2017 tienen 300 m (unas 22 acres) por píxel, así que los lotes pequeños pueden leerse mal.'; }
   const { _raw, ...rest } = landuse;

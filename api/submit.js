@@ -163,8 +163,8 @@ function summaryRows(b, es) {
   const cs = (b.answers && b.answers.cropsoil) || {};
   const rows = [];
   rows.push([es ? 'Finca' : 'Farm', b.farmName]);
-  if (b.fieldName) rows.push([es ? 'Campo' : 'Field', b.fieldName]);
-  if (b.boundary && b.boundary.acres) rows.push([es ? 'Superficie del límite' : 'Boundary size', `${b.boundary.acres} acres (${(b.boundary.acres * 0.404686).toFixed(1)} ha)`]);
+  if (b.fieldName) rows.push([es ? 'Lote' : 'Field', b.fieldName]);
+  if (b.boundary && b.boundary.acres) rows.push([es ? 'Superficie del lote' : 'Boundary size', `${b.boundary.acres} acres (${(b.boundary.acres * 0.404686).toFixed(1)} ha)`]);
   if (cs.crop) rows.push([es ? 'Cultivo' : 'Crop', cs.crop === 'Other' && cs.cropOther ? cs.cropOther : cs.crop]);
   if (b.buyer) rows.push([es ? 'Comprador / exportador' : 'Buyer / exporter', b.buyer]);
   return rows;
@@ -180,7 +180,7 @@ function growerEmail(b, id) {
   const next = es
     ? 'Qué sigue: revisaremos sus respuestas y nos comunicaremos con usted si necesitamos aclarar algo. No tiene que hacer nada más. Si desea corregir algo, responda a este correo o escriba a rverhofste@adamsgrp.com.'
     : 'What happens next: we will review your answers and reach out if anything needs clarifying. You do not need to do anything else. If you want to correct something, reply to this email or write to rverhofste@adamsgrp.com.';
-  const close = es ? 'Con aprecio,\nAdams Grain Company, Programas para Productores' : 'Warmly,\nAdams Grain Company Grower Programs';
+  const close = es ? 'Cordialmente,\nAdams Grain Company, Programas para Productores' : 'Warmly,\nAdams Grain Company Grower Programs';
   const text = [intro, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', next, '', close].join('\n');
   const html = `<p>${h(intro)}</p><table cellpadding="4">${rows.map(([k, v]) => `<tr><td><b>${h(k)}</b></td><td>${h(v)}</td></tr>`).join('')}</table><p>${h(next)}</p><p>${h(close).replace(/\n/g, '<br>')}</p>`;
   return { subject, text, html };
