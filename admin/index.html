@@ -693,7 +693,7 @@ function mtHtml(r) {
   for (const u of r.unconverted || []) parts.push(`<span class="muted">+ ${fmtNum(u.amount)} ${esc(dashUnit(u.unit))} ${esc(T('not converted', 'sin convertir'))}</span>`);
   return parts.length ? parts.join('<br>') : `<span class="muted">${esc(T('none reported', 'sin datos'))}</span>`;
 }
-// Names the server flagged as look-alikes ("Petro Agro" / "Petro Argo") stay separate until the box is
+// Names the server flagged as look-alikes ("Super Soy" / "Super Soi") stay separate until the box is
 // ticked: nobody but a person can say whether one letter apart is a typo or a second company. Both
 // views come from the server, each added up from the raw figures.
 let dashboardCombine = false;
