@@ -704,7 +704,9 @@ document.addEventListener('click', e => {
   else if (b.dataset.act === 'use-prevcrop') usePreviousCrop(b.dataset.value);
 });
 document.addEventListener('change', e => { if (e.target.closest && e.target.closest('#sec-landchange')) renderSuggestions(); });
-document.addEventListener('change', e => { if (e.target.id === 'q-cropsoil-0-assessYear') renderSuggestions(); }); // re-pick the previous-crop suggestion for the newly chosen year
+document.addEventListener('change', e => { if (e.target.id === 'q-cropsoil-0-assessYear') { renderSuggestions(); if (ring.length >= 3 && walkWatchId == null) loadNdvi(); } }); // re-pick the previous-crop suggestion for the newly chosen year
+// the chart usually loads before the cover crop question is answered; redraw so its date buttons appear
+document.addEventListener('change', e => { if (e.target.id === 'q-management-0-coverCrop') renderNdviBanner(); });
 
 // ---------------------------------------------------------------------------------------------
 // NDVI (satellite greenness) timeline. Deliberately opt-in, unlike the soil/land-use chips: this is
@@ -935,8 +937,8 @@ function ndviSeasonText(s, ph) {
 }
 function ndviBannerHtml() {
   if (ndviState.status === 'idle') {
-    return `<button type="button" class="ghost" id="ndvi-load">${esc(T('Load satellite greenness chart (optional)', 'Cargar gráfico satelital de verdor (opcional)'))}</button>` +
-      `<div class="hint fh">${esc(T('Uses real satellite imagery for this exact field - can take up to a minute.', 'Usa imágenes satelitales reales de este lote - puede tardar hasta un minuto.'))}</div>`;
+    return `<button type="button" class="ghost" id="ndvi-load">${esc(T('Load satellite greenness chart', 'Cargar gráfico satelital de verdor'))}</button>` +
+      `<div class="hint fh">${esc(T('Starts by itself once you outline your field, and suggests likely planting and harvest dates. It can take up to a minute.', 'Empieza solo cuando usted marca su lote, y sugiere fechas probables de siembra y cosecha. Puede tardar hasta un minuto.'))}</div>`;
   }
   if (ndviState.status === 'loading') {
     return `<div class="chip loading">${esc(T('Reading satellite imagery for this field… this can take up to a minute.', 'Leyendo imágenes satelitales de este lote… puede tardar hasta un minuto.'))}</div>`;
@@ -990,25 +992,15 @@ langHooks.push(renderNdviBanner);
 async function loadNdvi() {
   if (ring.length < 3) { showToast(T('Draw the field boundary first.', 'Primero dibuje el perímetro del lote.')); return; }
   const ringParam = [...ring, ring[0]].map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(';');
-  const plantVal = document.getElementById('q-management-0-plantDate')?.value;
-  const harvestVal = document.getElementById('q-management-0-harvestDate')?.value;
+  // The window always follows the chosen harvest year: roughly October before it through its December,
+  // the framing phenology.js's detect() expects. Planting and harvest dates deliberately do not narrow
+  // it: starting at green-up loses the bare-soil baseline, and an automatic reload after "Use as
+  // planting date" would replace the chart with a different season.
   const today = new Date().toISOString().slice(0, 10);
-  let start, end;
-  if (plantVal) {
-    start = plantVal; end = harvestVal || today;
-  } else {
-    // No planting date yet - the whole point of this chart, for many growers, is to help find one.
-    // The server's own bare default (a fixed trailing window from TODAY) is wrong here: it has no
-    // idea which season the grower means, and a run in early autumn can cut off a green-up that
-    // actually started back in spring (reported live: green-up showed "?" because the window missed
-    // it). Anchor to the harvest year they already picked instead, using the same framing
-    // phenology.js's own detect() expects - roughly Oct of the prior year through Dec of the season
-    // year - so a full season is in view regardless of what today's date happens to be.
-    const yearEl = document.getElementById('q-cropsoil-0-assessYear');
-    const year = +(yearEl && yearEl.value) || new Date().getFullYear();
-    start = `${year - 1}-10-01`;
-    end = harvestVal || (year === new Date().getFullYear() ? today : `${year}-12-31`);
-  }
+  const yearEl = document.getElementById('q-cropsoil-0-assessYear');
+  const year = +(yearEl && yearEl.value) || new Date().getFullYear();
+  const start = `${year - 1}-10-01`;
+  const end = year === new Date().getFullYear() ? today : `${year}-12-31`;
   // Keyed on the exact boundary + date window, so a boundary edit that resolves to the same shape (or
   // an unrelated re-render) is a no-op, and a fetch that is still in flight when the boundary moves
   // AGAIN gets its result discarded instead of clobbering the newer one when it lands out of order.

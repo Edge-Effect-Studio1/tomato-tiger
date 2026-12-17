@@ -108,8 +108,25 @@ function samplePoints(maxN) {
 }
 function scheduleAutoFill() {
   if (autoFillTimer) clearTimeout(autoFillTimer);
+  scheduleNdvi();
   if (ring.length < 3) return;
   autoFillTimer = setTimeout(runAutoFill, 1500);
+}
+// The satellite greenness reading (likely planting and harvest dates) starts by itself. It can take up to
+// a minute on the server, so it waits longer than the other suggestions for the boundary to stop moving.
+let ndviTimer = null;
+function scheduleNdvi() {
+  if (ndviTimer) clearTimeout(ndviTimer);
+  // Drop a result that belongs to a different outline at once, so it can never be shown or submitted
+  // for another field. Clearing the key also discards a reply that is still on its way.
+  const now = ring.length >= 3 ? [...ring, ring[0]].map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(';') : null;
+  if (typeof renderNdviBanner === 'function' && ndviState.key && ndviState.key.split('|')[0] !== now) {
+    ndviState.key = null; ndviState.status = 'idle'; ndviState.data = null; renderNdviBanner();
+  }
+  ndviTimer = setTimeout(() => {
+    if (typeof loadNdvi !== 'function' || walkWatchId != null) return; // survey-3 not loaded yet, or mid-walk
+    if (ring.length >= 3) loadNdvi();
+  }, 10000); // long enough that tapping out corners one by one sends one request
 }
 let autoFillToastShown = false; // once per session - the boundary can settle many times as it's refined, the point is announced once
 async function runAutoFill() {
