@@ -4,6 +4,7 @@
   "private": true,
   "description": "Adams Grower Programs field survey (survey.html) + Postgres submission endpoint, deployed standalone on Vercel.",
   "dependencies": {
+    "@vercel/blob": "2.9.0",
     "@vercel/postgres": "0.10.0",
     "proj4": "2.22.0"
   }

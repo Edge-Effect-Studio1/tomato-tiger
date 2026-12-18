@@ -33,6 +33,8 @@ function toMetricTons(amount, unit, crop) {
     case 'kg': return a / 1000;
     case 'tonne': return a;
     case 'lb': return a * KG_PER_LB / 1000;
+    case 'short ton': return a * 2000 * KG_PER_LB / 1000;
+    case 'qq': return a / 10; // the form labels it as the 100 kg quintal
     case 'bushel': { const lb = BUSHEL_LB[cropKey(crop)]; return lb ? a * lb * KG_PER_LB / 1000 : null; }
     default: return null; // 'L' is a volume; anything else is unknown
   }

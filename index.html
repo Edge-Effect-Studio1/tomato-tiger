@@ -35,7 +35,7 @@
   contactName, phone, email, buyer, filledBy, notes, consent, noneApplied, boundary, answers, photos,
   additionalBoundaries, soilLabFiles, autoSuggestions, hp (honeypot; must stay empty).
 -->
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="anonymous">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
 <script src="/pwa.js" defer></script>
 <style>
   :root{--green:#193B0A;--cream:#EEEEDE;--yellow:#FBE661;--olive:#5d6244;--ink:#20241a;
@@ -191,6 +191,8 @@
   .optsub{display:block;font-weight:400;font-size:12.5px;color:var(--muted);margin-top:2px}
   details.optgroup>.optbody{padding:0 12px 2px}
   details.optgroup .card{background:#f8f8ef}
+  .field.need input{border-color:var(--bad)}
+  .need-msg{color:var(--bad);font-size:13.5px;font-weight:600;margin-top:4px}
 
   .photog{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px}
   .photog .ph{position:relative;border-radius:6px;overflow:hidden;border:1px solid var(--line);aspect-ratio:1}
@@ -253,6 +255,11 @@
   .rep-kv{display:flex;gap:10px;padding:2px 0;font-size:13.5px;border-bottom:1px dotted var(--line)}
   .rep-kv .k{color:var(--muted);flex:0 0 46%}
   .rep-kv .v{flex:1 1 54%;font-weight:600}
+  #done-line,#soillab-list,#extra-boundaries-list,#toast{overflow-wrap:anywhere}
+  /* an empty repeatable section offers "Add", one with entries offers "Add another" */
+  .add-instance .first,.instances:empty~.add-instance .another{display:none}
+  .instances:empty~.add-instance .first{display:inline}
+  @media (max-width:520px){.compound{flex-wrap:wrap}.compound input,.compound select{flex:1 1 100%}}
   @media print{
     .no-print,button,#toast,header,#formwrap,#savebar,#done{display:none !important}
     body{background:#fff}
@@ -276,6 +283,10 @@
     <input type="password" id="gate-pw" data-ph-en="Access code" data-ph-es="Código de acceso" placeholder="Access code" autocomplete="off">
     <button id="gate-go" style="width:100%;margin-top:8px"><span data-l="en">Continue</span><span data-l="es">Continuar</span></button>
     <div class="err" id="gate-err"><span data-l="en">Incorrect code. Please try again.</span><span data-l="es">Código incorrecto. Intente de nuevo.</span></div>
+    <p class="hint" style="margin:14px 0 8px"><span data-l="en">No code, or having trouble? Send a WhatsApp message or call Robbe at +1-515-326-5118.</span><span data-l="es">¿No tiene código o algo no funciona? Envíe un mensaje por WhatsApp o llame a Robbe al +1-515-326-5118.</span></p>
+    <a class="btn-link ghost" href="https://wa.me/15153265118?text=Hi%20Robbe%2C%20I%20need%20help%20with%20the%20access%20code%20for%20the%20Adams%20Grain%20grower%20survey." target="_blank" rel="noopener" data-l="en">💬 WhatsApp</a>
+    <a class="btn-link ghost" href="https://wa.me/15153265118?text=Hola%20Robbe%2C%20necesito%20ayuda%20con%20el%20c%C3%B3digo%20de%20acceso%20de%20la%20encuesta%20de%20productores%20de%20Adams%20Grain." target="_blank" rel="noopener" data-l="es">💬 WhatsApp</a>
+    <a class="btn-link ghost" href="tel:+15153265118">📞 <span data-l="en">Call</span><span data-l="es">Llamar</span></a>
   </div>
 </div>
 <header>
@@ -297,10 +308,10 @@
     <h2><span data-l="en">Welcome</span><span data-l="es">Le damos la bienvenida</span></h2>
     <p><span data-l="en">Adams Grain Company is a fifth-generation family company, and we value the growers we work with. Please share with us how you grew one of your fields. We use your answers to estimate the carbon footprint of your crop for the food companies that buy from us, and to help your soil-health practices make your crops more competitive. Please complete it to the best of your ability. It takes about 10-20 minutes, depending on how much you list.</span><span data-l="es">Adams Grain Company es una empresa familiar de quinta generación, y valoramos a los productores con quienes trabajamos. Por favor, compártanos cómo cultivó uno de sus lotes. Usamos sus respuestas para estimar la huella de carbono de su cultivo para las empresas de alimentos que nos compran, y para ayudar a que sus cultivos sean más competitivos gracias a sus prácticas de salud del suelo. Por favor complétela lo mejor que pueda. Lleva de 10 a 20 minutos, según cuánto detalle quiera dar.</span></p>
     <ul>
-      <li><span data-l="en"><b>Please complete as much as you can, to the best of your ability.</b> To submit, we need your farm name and one field outline on the map. The more you fill in, the more useful the results are for you and for us.</span><span data-l="es"><b>Por favor complete todo lo que pueda, lo mejor que pueda.</b> Para enviar la encuesta se necesitan el nombre de su finca y el perímetro de un lote en el mapa. Cuanto más complete, más útiles serán los resultados para usted y para nosotros.</span></li>
+      <li><span data-l="en"><b>Please complete as much as you can, to the best of your ability.</b> To submit, we need your farm name, a phone / WhatsApp number or an email, and one field outline on the map. The more you fill in, the more useful the results are for you and for us.</span><span data-l="es"><b>Por favor complete todo lo que pueda, lo mejor que pueda.</b> Para enviar la encuesta se necesitan el nombre de su finca, un teléfono / WhatsApp o un correo electrónico, y el perímetro de un lote en el mapa. Cuanto más complete, más útiles serán los resultados para usted y para nosotros.</span></li>
       <li><span data-l="en">Give your best estimate when you do not have exact numbers, and skip only what does not apply to you.</span><span data-l="es">Dé su mejor estimación cuando no tenga los números exactos, y omita solo lo que no le corresponda.</span></li>
       <li><span data-l="en">Your answers are saved on this device as you go. If you lose signal, keep going and tap Submit when you are back online.</span><span data-l="es">Sus respuestas se guardan en este dispositivo mientras las escribe. Si pierde la señal, siga adelante y toque Enviar cuando vuelva a tener conexión.</span></li>
-      <li><span data-l="en">Your farm name and location are never shared with anyone, including our customers, without asking you first. <b>We will not generate, market, or sell carbon credits with this information.</b></span><span data-l="es">El nombre y la ubicación de su finca nunca se comparten con nadie, incluidos nuestros clientes, sin pedirle permiso primero. <b>No generaremos, comercializaremos ni venderemos créditos de carbono con esta información.</b></span></li>
+      <li><span data-l="en">We do not share your farm name or location with our customers, or publish them, without asking you first. To show the map and look up soil, satellite and weather information, your field outline or its location is sent to outside map, soil, satellite and weather services. <b>We will not generate, market, or sell carbon credits with this information.</b></span><span data-l="es">No compartimos el nombre ni la ubicación de su finca con nuestros clientes, ni los publicamos, sin pedirle permiso primero. Para mostrar el mapa y buscar información de suelo, satélite y clima, el perímetro de su lote o su ubicación se envía a servicios externos de mapas, suelo, satélite y clima. <b>No generaremos, comercializaremos ni venderemos créditos de carbono con esta información.</b></span></li>
     </ul>
     <p class="hint"><span data-l="en">Questions? Robbe Verhofste, Soil Health &amp; Grower Programs Manager, Adams Grain Company</span><span data-l="es">¿Preguntas? Robbe Verhofste, Gerente de Salud del Suelo y Programas para Productores, Adams Grain Company</span> · rverhofste@adamsgrp.com · +1-515-326-5118</p>
     <p class="hint"><span data-l="en">We can also do this over a call - email or text me and we can go through it together.</span><span data-l="es">También podemos hacerlo por llamada. Escríbame o mándeme un mensaje y lo revisamos juntos.</span></p>
@@ -309,7 +320,7 @@
     <details id="code-resume">
       <summary><span data-l="en">Already started a field? Load it with your code</span><span data-l="es">¿Ya empezó un lote? Cárguelo con su código</span></summary>
       <div class="row" style="margin-top:8px">
-        <input id="code-resume-input" maxlength="6" data-ph-en="Your 6-character code" data-ph-es="Su código de 6 caracteres" placeholder="Your 6-character code" autocomplete="off" style="text-transform:uppercase;max-width:220px">
+        <input id="code-resume-input" maxlength="6" data-ph-en="Your 6-character code" data-ph-es="Código de 6 caracteres" placeholder="Your 6-character code" autocomplete="off" style="text-transform:uppercase;max-width:220px">
         <button type="button" id="code-resume-go" class="ghost"><span data-l="en">Load</span><span data-l="es">Cargar</span></button>
       </div>
       <p class="hint" id="code-resume-msg"></p>
@@ -320,20 +331,22 @@
     <h2><span data-l="en">About you</span><span data-l="es">Sobre usted</span></h2>
     <div class="qgrid">
       <div class="field"><label class="req" for="q-farmname"><span data-l="en">Grower / farm name</span><span data-l="es">Nombre del productor / de la finca</span></label>
-        <input id="q-farmname" required autocomplete="organization"></div>
+        <input id="q-farmname" required maxlength="200" autocomplete="organization"></div>
       <div class="field"><label for="q-fieldname"><span data-l="en">Field name (optional)</span><span data-l="es">Nombre del lote (opcional)</span></label>
-        <input id="q-fieldname" data-ph-en="Any name you use for this field" data-ph-es="El nombre que usted le da a este lote" placeholder="Any name you use for this field"></div>
+        <input id="q-fieldname" maxlength="200" data-ph-en="Any name you use for this field" data-ph-es="El nombre que usted le da a este lote" placeholder="Any name you use for this field"></div>
       <div class="field"><label for="q-contactname"><span data-l="en">Contact name (optional)</span><span data-l="es">Nombre de contacto (opcional)</span></label>
-        <input id="q-contactname" autocomplete="name"></div>
-      <div class="field"><label for="q-phone"><span data-l="en">Phone / WhatsApp (optional)</span><span data-l="es">Teléfono / WhatsApp (opcional)</span></label>
-        <input id="q-phone" type="tel" autocomplete="tel"></div>
-      <div class="field"><label for="q-email"><span data-l="en">Email (optional)</span><span data-l="es">Correo electrónico (opcional)</span></label>
-        <input id="q-email" type="email" autocomplete="email" inputmode="email">
+        <input id="q-contactname" maxlength="200" autocomplete="name"></div>
+      <div class="field"><label for="q-phone"><span data-l="en">Phone / WhatsApp</span><span data-l="es">Teléfono / WhatsApp</span></label>
+        <input id="q-phone" type="tel" maxlength="60" autocomplete="tel" aria-describedby="contact-hint">
+        <div class="hint fh" id="contact-hint"><span data-l="en">We need a phone / WhatsApp number or an email. Either one is enough.</span><span data-l="es">Necesitamos un teléfono / WhatsApp o un correo electrónico. Con uno de los dos basta.</span></div>
+        <div class="need-msg" id="contact-msg" role="alert" hidden><span data-l="en">Add a phone / WhatsApp number here, or an email, so we can reach you.</span><span data-l="es">Escriba aquí un teléfono / WhatsApp, o un correo electrónico, para que podamos comunicarnos con usted.</span></div></div>
+      <div class="field"><label for="q-email"><span data-l="en">Email</span><span data-l="es">Correo electrónico</span></label>
+        <input id="q-email" type="email" maxlength="200" autocomplete="email" inputmode="email">
         <div class="hint fh"><span data-l="en">Only used to confirm we received your survey and to follow up with you.</span><span data-l="es">Solo se usa para confirmar que recibimos su encuesta y para comunicarnos con usted.</span></div></div>
       <div class="field"><label for="q-filledby"><span data-l="en">Filled out by (if not the grower)</span><span data-l="es">Completado por (si no es el productor)</span></label>
-        <input id="q-filledby"></div>
+        <input id="q-filledby" maxlength="200"></div>
       <div class="field full"><label for="q-buyer"><span data-l="en">Who do you sell your crop to? (optional)</span><span data-l="es">¿A quién le vende su cosecha? (opcional)</span></label>
-        <input id="q-buyer" data-ph-en="Company or exporter" data-ph-es="Empresa o exportador" placeholder="Company or exporter">
+        <input id="q-buyer" maxlength="200" data-ph-en="Company or exporter" data-ph-es="Empresa o exportador" placeholder="Company or exporter">
         <div class="hint fh"><span data-l="en">The company or exporter you deliver to. This lets Adams connect your farm to our supply records.</span><span data-l="es">La empresa o el exportador al que usted entrega. Así Adams puede conectar su finca con nuestros registros de abastecimiento.</span></div></div>
     </div>
     <div class="hp" aria-hidden="true"><label for="q-hp">Leave this field empty</label><input id="q-hp" name="hp_x7q" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore="true"></div>
@@ -344,8 +357,9 @@
     <p class="sec-why"><span data-l="en">The boundary shows exactly which land this survey describes. We use it to work out the field's size, and to suggest answers from public soil and satellite records for you to check.</span><span data-l="es">El perímetro muestra a qué lote se refiere esta encuesta. Con él calculamos la superficie y le sugerimos algunas respuestas, tomadas de mapas públicos de suelo y de satélite. Usted las revisa y las corrige.</span></p>
     <p class="hint"><span data-l="en">A field is one plot you manage as a single unit. Start with the field you know best, ideally one planted to soybean, safflower or sunflower. You can send other fields afterward.</span><span data-l="es">Un lote es una parcela de cultivo que usted maneja como una sola unidad. Empiece por el lote que mejor conozca, de preferencia uno sembrado con soja, cártamo o girasol. Después puede enviar otros lotes.</span></p>
     <p><span data-l="en"><b>Tap the corners of your field on the map</b>, one by one, going around the edge. Drag a point to move it. Tap a point to remove it. No signal or no map? Use <b>Walk perimeter</b> and walk the edge with your phone's GPS.</span><span data-l="es"><b>Toque las esquinas de su lote en el mapa</b>, una por una, siguiendo el borde. Arrastre un punto para moverlo. Toque un punto para quitarlo. ¿Sin señal o sin mapa? Use <b>Recorrer el perímetro</b> y camine el borde con el GPS de su teléfono.</span></p>
+    <p id="map-privacy"><span data-l="en"><b>Before you draw:</b> the outline you draw, or its location, is sent to outside map, soil, satellite and weather services, to show the map and suggest answers about your field.</span><span data-l="es"><b>Antes de dibujar:</b> el perímetro que dibuje, o su ubicación, se envía a servicios externos de mapas, suelo, satélite y clima, para mostrar el mapa y sugerir respuestas sobre su lote.</span></p>
     <div class="searchrow">
-      <input id="geo-q" data-ph-en="Search a town or address" data-ph-es="Buscar un pueblo o una dirección" placeholder="Search a town or address" aria-label="Search">
+      <input id="geo-q" data-ph-en="Search a town or address" data-ph-es="Buscar pueblo o dirección" placeholder="Search a town or address" aria-label="Search">
       <button id="geo-go" class="ghost"><span data-l="en">Search</span><span data-l="es">Buscar</span></button>
       <div id="geo-results" hidden></div>
     </div>
@@ -400,7 +414,7 @@
 
   <div class="card">
     <h2><span data-l="en">Notes</span><span data-l="es">Notas</span></h2>
-    <textarea id="q-notes" data-ph-en="Anything else worth telling us" data-ph-es="Cualquier otra cosa que quiera contarnos" placeholder="Anything else worth telling us" aria-label="Notes"></textarea>
+    <textarea id="q-notes" maxlength="5000" data-ph-en="Anything else worth telling us" data-ph-es="Cualquier otra cosa que quiera contarnos" placeholder="Anything else worth telling us" aria-label="Notes"></textarea>
   </div>
 
   <div class="card">
@@ -463,7 +477,7 @@
   <div id="draft-status" class="hint"></div>
 </div>
 
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/js/survey-1.js"></script>
 <script src="/js/survey-2.js"></script>
 <script src="/js/survey-3.js"></script>

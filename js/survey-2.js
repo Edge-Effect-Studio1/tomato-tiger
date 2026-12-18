@@ -7,6 +7,7 @@ let mode = 'draw'; // 'draw' | 'walk' (draw is the default: the map is ready for
 let ring = [];
 let walkWatchId = null;
 let lastWalkPt = null;
+let walkPaused = false; // a walk brought back after a reload, waiting for the grower to continue it
 let map, mapReady = false, mapFailed = false;
 
 function metersBetween(a, b) {
@@ -31,6 +32,12 @@ function ringAcres(pts) {
 }
 
 function setStatus() {
+  if (walkPaused) {
+    const n = ring.length;
+    boundaryStatus.set('', `Your walk was kept (GPS points: ${n}). Tap Walk perimeter to continue from where you stopped, or Clear to start over.`,
+      `Guardamos su recorrido (puntos GPS: ${n}). Toque Recorrer el perímetro para seguir donde quedó, o Borrar para empezar de nuevo.`);
+    return;
+  }
   if (ring.length < 3) {
     const n = ring.length;
     if (mode === 'walk') boundaryStatus.set('', `Walking… ${n} GPS point(s) recorded so far.`, `Caminando… ${n === 1 ? '1 punto GPS registrado' : n + ' puntos GPS registrados'}.`);
@@ -71,7 +78,10 @@ function updateMapBoundary() {
   }
   drawFallback();
   setStatus();
+  if (typeof recheckError === 'function') recheckError(); // a submit error about the outline clears once fixed
   scheduleAutoFill();
+  // every outline change is saved on the device; a walked point at once, so a closed tab loses nothing
+  if (typeof scheduleDraftSave === 'function') { if (walkWatchId != null) saveDraftNow(); else scheduleDraftSave(); }
 }
 
 // ---- Auto-fill from the boundary. Growing Area is instant (same ringAcres() math the status line
@@ -124,13 +134,13 @@ function scheduleNdvi() {
     ndviState.key = null; ndviState.status = 'idle'; ndviState.data = null; renderNdviBanner();
   }
   ndviTimer = setTimeout(() => {
-    if (typeof loadNdvi !== 'function' || walkWatchId != null) return; // survey-3 not loaded yet, or mid-walk
+    if (typeof loadNdvi !== 'function' || walkWatchId != null || walkPaused) return; // survey-3 not loaded yet, or mid-walk
     if (ring.length >= 3) loadNdvi();
   }, 10000); // long enough that tapping out corners one by one sends one request
 }
 let autoFillToastShown = false; // once per session - the boundary can settle many times as it's refined, the point is announced once
 async function runAutoFill() {
-  if (ring.length < 3 || walkWatchId != null) return; // mid-walk the ring changes every few seconds; wait for Stop
+  if (ring.length < 3 || walkWatchId != null || walkPaused) return; // mid-walk the ring changes every few seconds; wait for Stop
   if (!autoFillToastShown) {
     autoFillToastShown = true;
     showToast(T('Pulling soil, climate and land cover history for you, to make this survey easier…', 'Buscando datos de suelo, clima e historial de uso del suelo, para que la encuesta sea más fácil…'), 4000);
@@ -195,8 +205,9 @@ try {
   // Compass (orient-to-north / drag-to-rotate) + zoom, and a dual metric/imperial scale bar — both
   // built into MapLibre, no extra code needed beyond adding them.
   map.addControl(new maplibregl.NavigationControl({showCompass: true, showZoom: true}), 'top-right');
-  map.addControl(new maplibregl.ScaleControl({maxWidth: 110, unit: 'metric'}), 'bottom-left');
-  map.addControl(new maplibregl.ScaleControl({maxWidth: 110, unit: 'imperial'}), 'bottom-left');
+  // top right, under the zoom buttons: the attribution box covers the bottom of a narrow map
+  map.addControl(new maplibregl.ScaleControl({maxWidth: 110, unit: 'metric'}), 'top-right');
+  map.addControl(new maplibregl.ScaleControl({maxWidth: 110, unit: 'imperial'}), 'top-right');
   map.on('load', () => {
     mapReady = true;
     map.addSource('boundary', {type: 'geojson', data: {type: 'Feature', geometry: {type: 'Polygon', coordinates: [[]]}, properties: {}}});
@@ -337,8 +348,29 @@ function setModeUi() {
   $('#mode-walk').classList.toggle('walking', walkWatchId != null);
   $('#trackfallback').style.display = mapFailed ? 'block' : 'none';
 }
+// Keep the screen on while walking: a locked phone stops reporting GPS. Not every browser can do this.
+let wakeLock = null;
+async function keepAwake() {
+  try {
+    if (!navigator.wakeLock || walkWatchId == null || wakeLock) return;
+    const lock = await navigator.wakeLock.request('screen');
+    if (walkWatchId == null || wakeLock) { lock.release().catch(() => {}); return; }
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch {} // low battery or not allowed: the walk still works
+}
+// ends the GPS watch (running or paused) without touching the outline
+function endWatch() {
+  if (walkWatchId != null) { navigator.geolocation.clearWatch(walkWatchId); walkWatchId = null; }
+  walkPaused = false;
+  const lock = wakeLock; wakeLock = null;
+  if (lock) lock.release().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 function stopWalking() {
-  if (walkWatchId != null) { navigator.geolocation.clearWatch(walkWatchId); walkWatchId = null; scheduleAutoFill(); }
+  const was = walkWatchId != null || walkPaused;
+  endWatch();
+  if (was) { scheduleAutoFill(); if (typeof scheduleDraftSave === 'function') scheduleDraftSave(); }
 }
 function fitRing() {
   const lons = ring.map(p => p[0]), lats = ring.map(p => p[1]);
@@ -347,26 +379,63 @@ function fitRing() {
 const ringInRange = r => r.every(p => Array.isArray(p) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90);
 $('#mode-draw').onclick = () => { mode = 'draw'; stopWalking(); setModeUi(); setStatus(); };
 let walkArmed = false, walkArmTimer = null;
-function startWalking() {
+const MAX_GPS_ERROR_M = 30; // a fix vaguer than this would bend the outline
+let weakGps = false, weakGpsToldAt = 0;
+function tellWeakGps(meters) {
+  weakGps = true;
+  const m = Math.round(meters);
+  const en = `Weak GPS signal (accurate to about ${m} m). Points are not being recorded until it improves. Stay in the open and wait a moment.`;
+  const es = `Señal GPS débil (precisión de unos ${m} m). No se registran puntos hasta que mejore. Quédese en un lugar despejado y espere un momento.`;
+  boundaryStatus.set('', en, es);
+  if (Date.now() - weakGpsToldAt > 30000) { weakGpsToldAt = Date.now(); showToast(T(en, es), 6000); }
+}
+function startWalking(resume) {
   if (!navigator.geolocation) { showToast(T('GPS is not available on this device.', 'El GPS no está disponible en este dispositivo.')); return; }
-  mode = 'walk'; ring = []; lastWalkPt = null;
+  endWatch();
+  mode = 'walk';
+  const before = ring.slice(); // put back if location turns out to be blocked
+  let recorded = false;
+  if (!resume) ring = [];
+  lastWalkPt = ring.length ? ring[ring.length - 1] : null;
+  weakGps = false; weakGpsToldAt = 0;
   walkWatchId = navigator.geolocation.watchPosition(pos => {
+    if (pos.coords.accuracy > MAX_GPS_ERROR_M) { tellWeakGps(pos.coords.accuracy); return; }
+    if (weakGps) { weakGps = false; setStatus(); }
     const pt = [pos.coords.longitude, pos.coords.latitude];
     if (lastWalkPt && metersBetween(lastWalkPt, pt) < 4) return; // throttle: only log real movement
-    lastWalkPt = pt; ring.push(pt);
+    lastWalkPt = pt; ring.push(pt); recorded = true;
     updateMapBoundary();
-  }, () => { showToast(T('Could not read your GPS position. Check the location permission for this page.', 'No se pudo leer su posición GPS. Revise el permiso de ubicación de esta página.'), 6000); },
+  }, err => {
+    if (err && err.code === 1) { // permission denied: nothing will ever arrive, so stop "walking"
+      endWatch();
+      mode = 'draw';
+      if (!recorded) ring = before;
+      setModeUi(); updateMapBoundary();
+      const en = 'Location is blocked, so walking stopped. Allow location for this page and try again, or tap the corners on the map.';
+      const es = 'La ubicación está bloqueada, así que el recorrido se detuvo. Permita la ubicación para esta página e intente de nuevo, o toque las esquinas en el mapa.';
+      boundaryStatus.set('', en, es);
+      showToast(T(en, es), 6000);
+      return;
+    }
+    const en = 'Could not read your GPS position. Stay in the open and check that location is on.';
+    const es = 'No se pudo leer su posición GPS. Quédese en un lugar despejado y revise que la ubicación esté activada.';
+    weakGps = true; // the next good fix repaints the status
+    boundaryStatus.set('', en, es);
+    showToast(T(en, es), 6000);
+  },
   {enableHighAccuracy: true, maximumAge: 1000});
+  keepAwake();
   setModeUi(); updateMapBoundary();
 }
 $('#mode-walk').onclick = () => {
   if (walkWatchId != null) { stopWalking(); setModeUi(); setStatus(); return; } // toggling off = finish the walk
+  if (walkPaused) { startWalking(true); return; } // carry on the walk a reload interrupted
   if (ring.length >= 3 && !walkArmed) { // never silently wipe a boundary the grower already drew
     walkArmed = true; clearTimeout(walkArmTimer); walkArmTimer = setTimeout(() => { walkArmed = false; }, 6000);
     showToast(T('Walking replaces the boundary you already drew. Tap Walk perimeter again to continue.', 'Recorrer reemplaza el perímetro que ya dibujó. Toque Recorrer el perímetro otra vez para continuar.'), 6000);
     return;
   }
-  walkArmed = false; startWalking();
+  walkArmed = false; startWalking(false);
 };
 $('#undo-pt').onclick = () => { ring.pop(); updateMapBoundary(); };
 $('#clear-bound').onclick = () => { stopWalking(); ring = []; mode = 'draw'; setModeUi(); updateMapBoundary(); };
@@ -424,7 +493,7 @@ $('#upload-boundary').onchange = async e => {
     if (newRing.length < 3) throw new Error(T('the boundary has fewer than 3 points', 'el perímetro tiene menos de 3 puntos'));
     if (!ringInRange(newRing)) throw new Error(T('the coordinates are not longitude/latitude (WGS84). Export the boundary as EPSG:4326 and try again.', 'las coordenadas no son longitud/latitud (WGS84). Exporte el perímetro en EPSG:4326 e intente de nuevo.'));
     ring = newRing; mode = 'draw';
-    if (walkWatchId != null) { navigator.geolocation.clearWatch(walkWatchId); walkWatchId = null; }
+    endWatch();
     setModeUi();
     updateMapBoundary();
     if (mapReady) {

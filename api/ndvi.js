@@ -12,7 +12,10 @@
 const {seriesForSubjects} = require('./_lib/sentinel.js');
 const {detect} = require('./_lib/phenology.js');
 
-const MAX_RING_POINTS = 3000; // matches submit.js's own boundary cap order of magnitude
+// Outline size caps: one request must not make this function read an unlimited amount of imagery.
+const MAX_RING_CHARS = 45000;
+const MAX_RING_POINTS = 2000;
+const MAX_SIDE_KM = 8; // the box around the outline; a square of this size is about 15,800 acres
 // ~15.5 months - covers phenology.js's own expected input window (Oct of the prior year through
 // Dec of the season year), for a client that has no planting date yet to anchor a tighter range.
 // Verified live against production 2026-09-22: a real ~10.5-month query over a small test polygon
@@ -23,12 +26,20 @@ const DEADLINE_MS = 55000;    // stay under vercel.json's maxDuration with room 
 
 function parseRing(raw) {
   const pts = [];
-  for (const part of String(raw || '').split(';').slice(0, MAX_RING_POINTS)) {
+  for (const part of String(raw || '').split(';')) {
     const [a, b] = part.split(',').map(Number);
     if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a) > 180 || Math.abs(b) > 90) continue;
     pts.push([a, b]);
   }
   return pts;
+}
+function tooLarge(raw, pts) {
+  if (raw.length > MAX_RING_CHARS || pts.length > MAX_RING_POINTS) return true;
+  const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
+  const south = Math.min(...lats), north = Math.max(...lats);
+  const tall = (north - south) * 111.32;
+  const wide = (Math.max(...lons) - Math.min(...lons)) * 111.32 * Math.cos((south + north) / 2 * Math.PI / 180);
+  return tall > MAX_SIDE_KM || wide > MAX_SIDE_KM;
 }
 function parseDate(s, fallback) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return fallback;
@@ -47,7 +58,13 @@ module.exports = async (req, res) => {
     return;
   }
   const q = req.query || {};
-  const pts = parseRing(q.ring);
+  const raw = String(q.ring || '');
+  const pts = raw.length > MAX_RING_CHARS ? [] : parseRing(raw);
+  if (raw.length > MAX_RING_CHARS || (pts.length >= 3 && tooLarge(raw, pts))) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(400).json({ok: false, error: 'outline too large'});
+    return;
+  }
   if (pts.length < 3) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(400).json({ok: false, error: 'ring must have at least 3 lon,lat points'});

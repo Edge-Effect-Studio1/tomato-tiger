@@ -54,6 +54,7 @@ async function mapLimit(items, limit, fn) {
 }
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const DEADLINE_MS = 38000;
+const MAX_PTS_CHARS = 2000;
 const DEFOREST_DEADLINE_MS = 12000; // two point queries against one reliable source - should be fast; a low cap keeps a slow run from being the reason the whole response is late
 const within = (p, ms, fallback) => Promise.race([p, sleep(ms).then(() => fallback)]);
 
@@ -643,6 +644,13 @@ async function suggest(lat, lon, debug, samples) {
 module.exports = async (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   const q = req.query || {};
+  // Cap on what a caller can send about the outline (the page sends a few sample points from inside it).
+  // parseSamples() further drops points far from the centre and keeps only a handful.
+  if (String(q.pts || '').length > MAX_PTS_CHARS) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(400).json({ ok: false, error: 'outline too large' });
+    return;
+  }
   const lat = Number(q.lat), lon = Number(q.lon);
   if (q.lat === undefined || q.lon === undefined || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
     res.setHeader('Cache-Control', 'no-store');

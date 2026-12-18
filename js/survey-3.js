@@ -7,10 +7,10 @@
 // counter).
 function optionList(list, def) {
   // Each entry is [English, Spanish] (or a bare string, e.g. a year) or [English, Spanish, 'ext'] for a
-  // unit outside the FieldScope lists. value= is always the English string.
+  // unit outside the FieldScope lists, plus an optional longer English label. value= is always the English string.
   return list.map(o => {
-    const [en, es, flag] = Array.isArray(o) ? o : [o, o];
-    const html = opt(en, en, es, flag === 'ext');
+    const [en, es, flag, enLabel] = Array.isArray(o) ? o : [o, o];
+    const html = opt(en, enLabel || en, es, flag === 'ext');
     return (def != null && String(en) === String(def)) ? html.replace('<option ', '<option selected ') : html;
   }).join('');
 }
@@ -43,7 +43,7 @@ function fieldInputHtml(base, f) {
     case 'tick':
       return `<label class="tickfield"><input id="${base}" type="checkbox" aria-labelledby="lbl-${base}"${f.autoMachine ? ' data-auto-machine' : ''}> ${bi('Yes', 'Sí')}</label>`;
     default:
-      return `<input id="${base}" type="text"${phAttr}>`;
+      return `<input id="${base}" type="text" maxlength="500"${phAttr}>`;
   }
 }
 function fieldBlockHtml(secId, uid, f) {
@@ -129,7 +129,10 @@ for (const sec of SECTIONS) {
   if (sec.repeatable) {
     const addBtn = document.createElement('button');
     addBtn.type = 'button'; addBtn.className = 'ghost add-instance';
-    addBtn.innerHTML = bi('+ Add another ' + sec.itemLabel.toLowerCase(), '+ ' + (sec.addEs || 'Agregar otro'));
+    // CSS shows the "add the first one" wording while the section is empty, "another" once it has an entry
+    const addEs = sec.addEs || 'Agregar otro';
+    addBtn.innerHTML = `<span class="first">${bi('+ Add ' + sec.itemLabel.toLowerCase(), '+ ' + addEs.replace(/ otr[oa]\b/, ''))}</span>` +
+      `<span class="another">${bi('+ Add another ' + sec.itemLabel.toLowerCase(), '+ ' + addEs)}</span>`;
     addBtn.onclick = () => { const inst = renderInstance(sec, sectionCounters[sec.id]++); list.appendChild(inst); applyFieldDeps(inst); };
     card.appendChild(addBtn);
   }
@@ -137,6 +140,26 @@ for (const sec of SECTIONS) {
   if (nt) nt.addEventListener('change', () => card.classList.toggle('is-none', nt.checked));
   (sec.group === 'optional' ? $('#sections-optional') : $('#sections')).appendChild(card);
 }
+// capture phase: runs before any other listener reads the field
+document.addEventListener('input', e => { if (e.target.dataset) delete e.target.dataset.raw; }, true); // the grower typed
+
+// ---- Labels this page writes on machine lines. The stored text stays as written; only the screen is translated.
+const AUTO_LABELS = [['Tillage', 'Labranza'], ['Cash crop planting', 'Siembra del cultivo comercial'], ['Cash crop harvest', 'Cosecha del cultivo comercial'],
+  ['Cover crop planting', 'Siembra del cultivo de cobertura'], ['Cover crop termination', 'Terminación del cultivo de cobertura']];
+function autoLabelText(raw) {
+  const n = /^(Fertilizer|Fertilizante|Pesticide|Plaguicida) (\d+)$/.exec(String(raw));
+  if (n) return /^Fert/.test(n[1]) ? T('Fertilizer ' + n[2], 'Fertilizante ' + n[2]) : T('Pesticide ' + n[2], 'Plaguicida ' + n[2]);
+  const pair = AUTO_LABELS.find(p => p[0] === raw || p[1] === raw);
+  return pair ? T(pair[0], pair[1]) : null;
+}
+const isMachineLabel = id => /^q-machine-\d+-label$/.test(id);
+function showMachineLabel(el, raw) {
+  const shown = autoLabelText(raw);
+  if (shown == null) { delete el.dataset.raw; el.value = raw; }
+  else { el.dataset.raw = raw; el.value = shown; }
+}
+const machineLabelValue = el => (el.dataset.raw && el.value === autoLabelText(el.dataset.raw) ? el.dataset.raw : el.value);
+langHooks.push(() => $$('#sec-machine input[data-raw]').forEach(el => { el.value = autoLabelText(el.dataset.raw); }));
 applyFieldDeps();
 document.addEventListener('click', e => {
   const btn = e.target.closest('.rm-instance');
@@ -162,7 +185,7 @@ function checkSectionCompletion(card) {
   card.classList.add('sec-complete');
   if (!firstCompletionToastShown) {
     firstCompletionToastShown = true;
-    showToast(T('Nice, that’s saved.', 'Listo, quedó guardado.'), 2600);
+    showToast(T('Nice, one section started.', 'Muy bien, ya empezó una sección.'), 2600);
   }
   updateProgress();
 }
@@ -221,8 +244,12 @@ async function compressFile(file) {
 }
 async function recompress(dataUri, maxEdge, quality) { return drawScaled(await loadImage(dataUri), maxEdge, quality); }
 function readAsDataUri(file) {
-  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).replace(/^data:;/, 'data:application/octet-stream;')); r.onerror = reject; r.readAsDataURL(file); });
 }
+// File types the server accepts besides pictures (api/_lib/files.js): keep the two in step.
+const FILE_EXT = {boundary: /\.(kml|geojson|json|gpx|xml|zip|shp|dbf|shx|prj)$/i, soil: /\.(pdf|csv|xls|xlsx)$/i};
+const notAccepted = name => showToast(T(`"${name}" was not added: this type of file is not accepted here. You can email it to rverhofste@adamsgrp.com.`,
+  `"${name}" no se agregó: este tipo de archivo no se acepta aquí. Puede enviarlo por correo a rverhofste@adamsgrp.com.`), 7000);
 $('#photo-input').onchange = async e => {
   const files = [...e.target.files];
   e.target.value = '';
@@ -234,6 +261,7 @@ $('#photo-input').onchange = async e => {
   if (skipped) showToast(T(`You can add up to ${MAX_PHOTOS} photos. Some were not added.`, `Puede agregar hasta ${MAX_PHOTOS} fotos. Algunas no se agregaron.`), 5000);
   else if (failed) showToast(T('One or more photos could not be read and were skipped.', 'Una o más fotos no se pudieron leer y se omitieron.'), 5000);
   renderPhotos();
+  filesChanged();
 };
 const payloadEstimate = () =>
   photos.reduce((s, p) => s + (p.dataUri ? p.dataUri.length : 0), 0) +
@@ -245,7 +273,7 @@ function renderPhotos() {
   photos.forEach((p, i) => {
     const d = document.createElement('div'); d.className = 'ph';
     d.innerHTML = `<img src="${esc(p.dataUri)}" alt=""><button type="button" aria-label="${esc(T('Remove photo', 'Quitar foto'))}">&times;</button>`;
-    d.querySelector('button').onclick = () => { photos.splice(i, 1); renderPhotos(); scheduleDraftSave(); };
+    d.querySelector('button').onclick = () => { photos.splice(i, 1); renderPhotos(); filesChanged(); };
     grid.appendChild(d);
   });
   if (!photos.length) { photoStatus.clear(); return; }
@@ -265,15 +293,18 @@ langHooks.push(renderPhotos);
 // GPX) are stored as plain text, same as before. Shapefile bundles (usually a .zip of .shp/.dbf/.shx)
 // and photos of a parcel map are binary, so they go through the same image-compression path the
 // field's own photos use when they are images, or are kept as-is (just base64-encoded) otherwise.
+const MAX_ATTACHMENTS = 20; // the server keeps no more than this per list
 const EXTRA_TEXT_EXT = /\.(kml|geojson|json|gpx|xml)$/i;
 $('#extra-boundaries-input').onchange = async e => {
   const files = [...e.target.files];
   e.target.value = '';
   for (const file of files) {
     const isImage = /^image\//.test(file.type) || /\.(jpe?g|png|heic|heif)$/i.test(file.name);
-    const isText = !isImage && (EXTRA_TEXT_EXT.test(file.name) || /^(text\/|application\/(geo\+)?json|application\/vnd\.google-earth)/.test(file.type));
+    const isText = !isImage && EXTRA_TEXT_EXT.test(file.name);
+    if (!isImage && !FILE_EXT.boundary.test(file.name)) { notAccepted(file.name); continue; }
     const cap = isImage ? 8 * 1024 * 1024 : (isText ? 400 * 1024 : 4 * 1024 * 1024); // raw shapefile .zip etc: 4 MB
     if (file.size > cap) { showToast(T(`"${file.name}" is too large and was skipped.`, `"${file.name}" es demasiado grande y se omitió.`), 6000); continue; }
+    if (extraBoundaries.length >= MAX_ATTACHMENTS) { showToast(T(`You can add up to ${MAX_ATTACHMENTS} files here. "${file.name}" was not added.`, `Puede agregar hasta ${MAX_ATTACHMENTS} archivos aquí. "${file.name}" no se agregó.`), 6000); continue; }
     try {
       if (isImage) extraBoundaries.push({filename: file.name, dataUri: await compressFile(file)});
       else if (isText) extraBoundaries.push({filename: file.name, text: await file.text()});
@@ -281,7 +312,7 @@ $('#extra-boundaries-input').onchange = async e => {
     } catch { showToast(T(`Could not read "${file.name}".`, `No se pudo leer "${file.name}".`), 5000); }
   }
   renderExtraBoundaries();
-  scheduleDraftSave();
+  filesChanged();
 };
 function renderExtraBoundaries() {
   const list = $('#extra-boundaries-list');
@@ -291,7 +322,7 @@ function renderExtraBoundaries() {
   ).join('<br>');
   list.querySelectorAll('button[data-i]').forEach(btn => btn.onclick = () => {
     extraBoundaries.splice(+btn.dataset.i, 1);
-    renderExtraBoundaries(); scheduleDraftSave();
+    renderExtraBoundaries(); filesChanged();
   });
 }
 langHooks.push(renderExtraBoundaries);
@@ -305,9 +336,11 @@ $('#soillab-input').onchange = async e => {
   e.target.value = '';
   for (const file of files) {
     const isImage = /^image\//.test(file.type) || /\.(jpe?g|png|heic|heif)$/i.test(file.name);
-    const isCsv = !isImage && (/\.csv$/i.test(file.name) || file.type === 'text/csv');
+    const isCsv = !isImage && /\.csv$/i.test(file.name);
+    if (!isImage && !FILE_EXT.soil.test(file.name)) { notAccepted(file.name); continue; }
     const cap = isImage ? 8 * 1024 * 1024 : (isCsv ? 400 * 1024 : 6 * 1024 * 1024); // PDFs/.xlsx: 6 MB
     if (file.size > cap) { showToast(T(`"${file.name}" is too large and was skipped.`, `"${file.name}" es demasiado grande y se omitió.`), 6000); continue; }
+    if (soilLabFiles.length >= MAX_ATTACHMENTS) { showToast(T(`You can add up to ${MAX_ATTACHMENTS} files here. "${file.name}" was not added.`, `Puede agregar hasta ${MAX_ATTACHMENTS} archivos aquí. "${file.name}" no se agregó.`), 6000); continue; }
     try {
       if (isImage) soilLabFiles.push({filename: file.name, dataUri: await compressFile(file)});
       else if (isCsv) soilLabFiles.push({filename: file.name, text: await file.text()});
@@ -315,7 +348,7 @@ $('#soillab-input').onchange = async e => {
     } catch { showToast(T(`Could not read "${file.name}".`, `No se pudo leer "${file.name}".`), 5000); }
   }
   renderSoilLabFiles();
-  scheduleDraftSave();
+  filesChanged();
 };
 function renderSoilLabFiles() {
   const list = $('#soillab-list');
@@ -325,7 +358,7 @@ function renderSoilLabFiles() {
   ).join('<br>');
   list.querySelectorAll('button[data-i]').forEach(btn => btn.onclick = () => {
     soilLabFiles.splice(+btn.dataset.i, 1);
-    renderSoilLabFiles(); scheduleDraftSave();
+    renderSoilLabFiles(); filesChanged();
   });
 }
 langHooks.push(renderSoilLabFiles);
@@ -445,9 +478,23 @@ function landuseHtml() {
       `<button type="button" data-act="add-lu" data-i="${i}"${added ? ' disabled' : ''}>${esc(added ? T('✓ Added', '✓ Agregado') : T('Yes, add it', 'Sí, agregarlo'))}</button></div>`;
   }).join('');
   const crops = (lu.cropHistory && lu.cropHistory.length)
-    ? `<div class="hint" style="margin-top:8px">${esc(T('Recent crops on this land (USDA map)', 'Cultivos recientes en esta tierra (mapa del USDA)'))}: ${lu.cropHistory.map(h => esc(h.year + ' ' + h.category)).join(', ')}</div>` : '';
+    ? `<div class="hint" style="margin-top:8px">${esc(T('Recent crops on this land (USDA map)', 'Cultivos recientes en esta tierra (mapa del USDA)'))}: ${lu.cropHistory.map(h => esc(h.year + ' ' + cropName(h.category))).join(', ')}</div>` : '';
   return `<div class="chip">${chipHead()}<div>${esc(T(lu.summary, lu.summaryEs))}</div>${chipNote()}${rows}${crops}</div>`;
 }
+// Spanish names for the common USDA crop-map categories. Anything not listed shows as USDA writes it.
+const CDL_ES = {'Corn': 'Maíz', 'Sweet Corn': 'Maíz dulce', 'Soybeans': 'Soja', 'Sunflower': 'Girasol', 'Safflower': 'Cártamo', 'Cotton': 'Algodón',
+  'Rice': 'Arroz', 'Sorghum': 'Sorgo', 'Winter Wheat': 'Trigo de invierno', 'Spring Wheat': 'Trigo de primavera', 'Durum Wheat': 'Trigo duro',
+  'Barley': 'Cebada', 'Oats': 'Avena', 'Rye': 'Centeno', 'Triticale': 'Triticale', 'Canola': 'Canola', 'Dry Beans': 'Porotos (frijoles)',
+  'Potatoes': 'Papa', 'Sweet Potatoes': 'Batata (camote)', 'Tomatoes': 'Tomate', 'Onions': 'Cebolla', 'Garlic': 'Ajo', 'Carrots': 'Zanahoria',
+  'Lettuce': 'Lechuga', 'Peppers': 'Pimiento (chile)', 'Cucumbers': 'Pepino', 'Watermelons': 'Sandía', 'Cantaloupes': 'Melón', 'Honeydew Melons': 'Melón verde',
+  'Pumpkins': 'Calabaza', 'Squash': 'Zapallo (calabacita)', 'Broccoli': 'Brócoli', 'Asparagus': 'Espárrago', 'Strawberries': 'Frutilla (fresa)',
+  'Sugarbeets': 'Remolacha azucarera', 'Sugarcane': 'Caña de azúcar', 'Peanuts': 'Maní (cacahuate)', 'Chick Peas': 'Garbanzo', 'Lentils': 'Lenteja', 'Peas': 'Arveja (chícharo)',
+  'Alfalfa': 'Alfalfa', 'Other Hay/Non Alfalfa': 'Otro heno (no alfalfa)', 'Clover/Wildflowers': 'Trébol y flores silvestres', 'Sod/Grass Seed': 'Césped o semilla de pasto',
+  'Fallow/Idle Cropland': 'Barbecho (tierra en descanso)', 'Grassland/Pasture': 'Pastizal o pastura', 'Shrubland': 'Matorral', 'Almonds': 'Almendro', 'Walnuts': 'Nogal',
+  'Pistachios': 'Pistacho', 'Pecans': 'Nuez pecán', 'Grapes': 'Vid', 'Olives': 'Olivo', 'Citrus': 'Cítricos', 'Oranges': 'Naranja', 'Peaches': 'Durazno',
+  'Plums': 'Ciruela', 'Cherries': 'Cereza', 'Apples': 'Manzana', 'Pears': 'Pera', 'Apricots': 'Damasco (chabacano)', 'Pomegranates': 'Granada', 'Prunes': 'Ciruela para pasa',
+  'Dbl Crop WinWht/Soybeans': 'Doble cultivo: trigo y soja', 'Dbl Crop WinWht/Corn': 'Doble cultivo: trigo y maíz', 'Dbl Crop WinWht/Sorghum': 'Doble cultivo: trigo y sorgo'};
+const cropName = c => (LANG === 'es' && CDL_ES[c]) || c;
 // USDA crop history (already fetched for the land-use-change suggestion, US fields only) names the
 // actual crop grown in past years, not just a coarse land-use bucket - good enough to suggest an
 // answer for "what was on this field just before," which otherwise nobody was using it for. Prefers
@@ -459,8 +506,9 @@ function previousCropChipHtml() {
   const assessYear = +(document.getElementById('q-cropsoil-0-assessYear')?.value || '') || null;
   const entry = (assessYear && lu.cropHistory.find(h => h.year === assessYear - 1)) || lu.cropHistory[1];
   if (!entry || !entry.category) return '';
-  return `<div class="chip">${chipHead()}<div>${esc(T(`${entry.category} (${entry.year}, USDA crop history)`, `${entry.category} (${entry.year}, historial de cultivos del USDA)`))}</div>${chipNote()}` +
-    `<div class="chip-actions"><button type="button" data-act="use-prevcrop" data-value="${esc(entry.category)}">${esc(T('Use this', 'Usar esto'))}</button></div></div>`;
+  const name = cropName(entry.category);
+  return `<div class="chip">${chipHead()}<div>${esc(T(`${name} (${entry.year}, USDA crop history)`, `${name} (${entry.year}, historial de cultivos del USDA)`))}</div>${chipNote()}` +
+    `<div class="chip-actions"><button type="button" data-act="use-prevcrop" data-value="${esc(name)}">${esc(T('Use this', 'Usar esto'))}</button></div></div>`;
 }
 function usePreviousCrop(value) {
   const el = document.getElementById('q-cropsoil-0-previousCrop');
@@ -507,30 +555,36 @@ const isEmptyInstance = inst => ![...inst.querySelectorAll('input,select')].some
 // already names its chemistry, so asking the grower to also retype well-known composition numbers
 // is pure friction - and, per the section's own hint text, most growers are told to leave these
 // boxes blank for a standard product, which meant the numbers just never got captured at all. Only
-// products with a single unambiguous, brand-independent split are mapped here (straight chemistry:
-// ammonium nitrate and calcium ammonium nitrate are exactly 50/50 ammonium/nitrate by definition,
-// UAN is the well-known 25/25/50 ammonium/nitrate/urea split, DAP/MAP are 100% ammonium-N).
-// Compound NPKs, ammonium sulphate nitrate and every manure/digestate/compost are deliberately left
-// out - their split is brand- or mineralization-dependent, and a wrong auto-filled number would be
-// worse than an honestly blank one. Only fills fields the grower has not already typed into.
+// products with a single well-established split are mapped here. ammonium/nitrate/urea are shares of the
+// product's NITROGEN; p2o5/k2o are percent of the PRODUCT.
+//   Ammonium nitrate and calcium ammonium nitrate 50/50 by definition (FAO fertilizer specifications).
+//   Ammonium sulphate nitrate 26%: double salt, 3/4 ammonium and 1/4 nitrate (CFIA list of fertilizer materials).
+//   Calcium nitrate 15.5%: 14.4 nitrate + 1.1 ammonium (Yara Canada and Haifa labels) = 93/7.
+//   UAN 32: 7.75 ammonium + 7.75 nitrate + 16.5 urea (Nutrien specification) = 24/24/52.
+//   Potassium nitrate: also about 46% K2O (13-0-46 and 13.5-0-46 product sheets).
+// Compound NPKs get P and K only (their N forms depend on the brand); manures, digestates and composts are
+// left blank. Only fills fields the grower has not already typed into.
 const FERT_NSPLIT = {
   'Ammonium nitrate - 33.5% N (granulated)': {ammonium: 50, nitrate: 50},
   'Ammonium nitrate - 33.5% N (prilled)': {ammonium: 50, nitrate: 50},
   'Ammonium sulphate - 21% N': {ammonium: 100},
   'Anhydrous ammonia - 82% N': {ammonium: 100},
   'Calcium ammonium nitrate - 27% N': {ammonium: 50, nitrate: 50},
-  'Calcium nitrate - 15.5% N': {nitrate: 100},
+  'Calcium nitrate - 15.5% N': {ammonium: 7, nitrate: 93},
+  'Ammonium sulphate nitrate - 26%N': {ammonium: 75, nitrate: 25},
+  'Compound NPK - 15% N/ 15% K20 / 15% P205 (mixed-acid process)': {p2o5: 15, k2o: 15},
+  'Compound NPK -15% N/ 15% K20/15% P205 (nitrophosphate process)': {p2o5: 15, k2o: 15},
   'Diammonium phosphate - 18% N / 46% P205': {ammonium: 100, p2o5: 46},
   'Monoammonium phosphate - 11% N / 52% P2O5': {ammonium: 100, p2o5: 52},
   'Muriate of potash / Potassium chloride - 60% K20': {k2o: 60},
   'Phosphate/Rock Phosphate - 32% P205': {p2o5: 32},
   'Polyhalite - 48% SO3/14% K20/6% MgO/17% CaO': {k2o: 14},
-  'Potassium nitrate - crystallized (caliche method)': {nitrate: 100},
+  'Potassium nitrate - crystallized (caliche method)': {nitrate: 100, k2o: 46},
   'Potassium sulphate - 50% K20 / 45% S03': {k2o: 50},
   'Super phosphate - 21% P205': {p2o5: 21},
   'Triple super phosphate - 48% P205': {p2o5: 48},
   'Urea - 46% N': {urea: 100},
-  'Urea ammonium nitrate solution - 32% N': {ammonium: 25, nitrate: 25, urea: 50},
+  'Urea ammonium nitrate solution - 32% N': {ammonium: 24, nitrate: 24, urea: 52},
 };
 // What FERT_NSPLIT last wrote, per fert instance - so switching the Fertilizer type away (to another
 // mapped product, or to an unmapped one like a manure) clears the PREVIOUS type's numbers first.
@@ -562,7 +616,6 @@ document.addEventListener('change', e => {
   }
   if (Object.keys(applied).length) autoFilledFertSplit.set(uid, applied);
 });
-
 // ---------------------------------------------------------------------------------------------
 // Machine-pass auto-populate. Fertilizing, spraying, tillage and planting almost always mean a
 // machine went over the field, but Machines and field passes is its own section the grower has to
@@ -634,28 +687,28 @@ document.addEventListener('change', e => {
     ensureMachinePass('tillage:' + tp[1],
       'Tillage passes noted - added a line under Machines and field passes for the tillage equipment.',
       'Anotamos las pasadas de labranza - agregamos una línea en Maquinaria y pasadas por el lote para el equipo.',
-      {type: 'disc harrow', label: T('Tillage', 'Labranza')});
+      {type: 'disc harrow', label: 'Tillage'});
   }
   const pd = /^q-management-(\d+)-plantDate$/.exec(t.id || '');
   if (pd && t.value) {
     ensureMachinePass('plant:' + pd[1],
       'Planting date noted - if you planted by machine, add it under Machines and field passes below.',
       'Anotamos la fecha de siembra - si sembró con máquina, agréguela en Maquinaria y pasadas por el lote, más abajo.',
-      {type: 'row crop planter', label: T('Cash crop planting', 'Siembra del cultivo comercial')});
+      {type: 'row crop planter', label: 'Cash crop planting'});
   }
   const hd = /^q-management-(\d+)-harvestDate$/.exec(t.id || '');
   if (hd && t.value) {
     ensureMachinePass('harvest:' + hd[1],
       'Harvest date noted - if you harvested by machine, add it under Machines and field passes below.',
       'Anotamos la fecha de cosecha - si cosechó con máquina, agréguela en Maquinaria y pasadas por el lote, más abajo.',
-      {type: 'combine', label: T('Cash crop harvest', 'Cosecha del cultivo comercial')});
+      {type: 'combine', label: 'Cash crop harvest'});
   }
   const cpd = /^q-management-(\d+)-coverPlantDate$/.exec(t.id || '');
   if (cpd && t.value) {
     ensureMachinePass('coverplant:' + cpd[1],
       'Cover crop planting date noted - if you seeded it by machine, add it under Machines and field passes below.',
       'Anotamos la fecha de siembra del cultivo de cobertura - si lo sembró con máquina, agréguela en Maquinaria y pasadas por el lote, más abajo.',
-      {type: 'grain drill', label: T('Cover crop planting', 'Siembra del cultivo de cobertura')});
+      {type: 'grain drill', label: 'Cover crop planting'});
   }
   // coverEndMethod (not coverEndDate) is the trigger, not because it comes first in the form, but
   // because it is the only place the grower tells us whether a machine was even involved: grazed and
@@ -670,7 +723,7 @@ document.addEventListener('change', e => {
       ensureMachinePass('coverend:' + cem[1],
         'Cover crop termination noted - added a line under Machines and field passes for the equipment.',
         'Anotamos la terminación del cultivo de cobertura - agregamos una línea en Maquinaria y pasadas por el lote para el equipo.',
-        {type, label: T('Cover crop termination', 'Terminación del cultivo de cobertura')});
+        {type, label: 'Cover crop termination'});
     }
   }
 });
@@ -704,7 +757,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.act === 'use-prevcrop') usePreviousCrop(b.dataset.value);
 });
 document.addEventListener('change', e => { if (e.target.closest && e.target.closest('#sec-landchange')) renderSuggestions(); });
-document.addEventListener('change', e => { if (e.target.id === 'q-cropsoil-0-assessYear') { renderSuggestions(); if (ring.length >= 3 && walkWatchId == null) loadNdvi(); } }); // re-pick the previous-crop suggestion for the newly chosen year
+document.addEventListener('change', e => { if (e.target.id === 'q-cropsoil-0-assessYear') { renderSuggestions(); if (ring.length >= 3 && walkWatchId == null && !walkPaused) loadNdvi(); } }); // re-pick the previous-crop suggestion for the newly chosen year
 // the chart usually loads before the cover crop question is answered; redraw so its date buttons appear
 document.addEventListener('change', e => { if (e.target.id === 'q-management-0-coverCrop') renderNdviBanner(); });
 
@@ -943,6 +996,9 @@ function ndviBannerHtml() {
   if (ndviState.status === 'loading') {
     return `<div class="chip loading">${esc(T('Reading satellite imagery for this field… this can take up to a minute.', 'Leyendo imágenes satelitales de este lote… puede tardar hasta un minuto.'))}</div>`;
   }
+  if (ndviState.status === 'toobig') {
+    return quietChip('This outline is too large for the satellite chart. Check that it covers only one field. You can still submit the survey.', 'Este perímetro es demasiado grande para el gráfico satelital. Revise que abarque un solo lote. Igual puede enviar la encuesta.');
+  }
   if (ndviState.status === 'error') {
     return quietChip('Could not load the satellite chart right now.', 'No se pudo cargar el gráfico satelital ahora.') +
       `<button type="button" class="ghost" id="ndvi-load">${esc(T('Try again', 'Intentar de nuevo'))}</button>`;
@@ -1015,7 +1071,7 @@ async function loadNdvi() {
     const r = await fetch(`/api/ndvi?${params}`, {signal: ctrl.signal});
     const j = await r.json();
     if (ndviState.key !== key) return; // the boundary or dates moved on again while this was loading
-    if (!j.ok || j.error) ndviState.status = 'error'; else { ndviState.status = 'done'; ndviState.data = j; }
+    if (j.error === 'outline too large') ndviState.status = 'toobig'; else if (!j.ok || j.error) ndviState.status = 'error'; else { ndviState.status = 'done'; ndviState.data = j; }
   } catch { if (ndviState.key === key) ndviState.status = 'error'; }
   finally { clearTimeout(timer); renderNdviBanner(); }
 }
@@ -1063,7 +1119,9 @@ async function checkRain(secId, uid) {
     const j = await r.json();
     if (!j.ok || j.error || !j.suggested) { resultEl.textContent = T('Could not check the weather record right now.', 'No se pudo consultar el registro de clima ahora.'); return; }
     const mm = Math.max(j.maxBeforeMm || 0, j.maxAfterMm || 0);
-    resultEl.innerHTML = `${esc(T(`Weather record suggests: ${j.suggested} (up to ${mm.toFixed(0)} mm in a day nearby).`, `El registro de clima sugiere: ${j.suggested} (hasta ${mm.toFixed(0)} mm en un día cercano).`))} ` +
+    // shown in the grower's language; data-value keeps the English option value
+    const es = {'Yes, shortly after': 'Sí, poco después', 'Yes, shortly before': 'Sí, poco antes', 'No': 'No'}[j.suggested] || j.suggested;
+    resultEl.innerHTML = `${esc(T(`Weather record suggests: ${j.suggested} (up to ${mm.toFixed(0)} mm in a day nearby).`, `El registro de clima sugiere: ${es} (hasta ${mm.toFixed(0)} mm en un día cercano).`))} ` +
       `<button type="button" class="ghost small" data-act="use-rain" data-secid="${esc(secId)}" data-uid="${esc(uid)}" data-value="${esc(j.suggested)}">${esc(T('Use this', 'Usar esto'))}</button>`;
   } catch { resultEl.textContent = T('Could not reach the weather archive right now.', 'No se pudo conectar con el archivo de clima ahora.'); }
 }
@@ -1153,7 +1211,8 @@ function collectAnswers() {
           const vals = [...document.querySelectorAll('#' + base + ' input:checked')].map(i => i.value);
           if (vals.length) entry[f.id] = vals.join('; ');
         } else {
-          const v = document.getElementById(base)?.value;
+          const el = document.getElementById(base);
+          const v = el && isMachineLabel(base) ? machineLabelValue(el) : el?.value;
           if (v) entry[f.id] = v;
         }
       }
@@ -1195,7 +1254,8 @@ $('#save-kml').onclick = () => {
     `</Document></kml>`;
   download(filenameBase() + '.kml', new Blob([kml], {type: 'application/vnd.google-earth.kml+xml'}));
 };
-let clientId = uuid(); // one per field submission; lets Adams spot an accidental double-send
+let clientId = uuid(); // one per field submission; a second send with the same id updates the first
+let loadedFieldCode = null; // set while the form holds a record loaded by its field code
 // A bundle with no validation - used for the device-local draft (partial progress must be saved) and as
 // the base of the Submit bundle.
 function snapshotDraft() {
@@ -1210,6 +1270,7 @@ function snapshotDraft() {
     filledBy: $('#q-filledby').value.trim(),
     notes: $('#q-notes').value.trim(),
     consent: $('#q-consent').checked ? {agreed: true, version: CONSENT_VERSION} : null,
+    ...(loadedFieldCode ? {fieldCode: loadedFieldCode} : {}), // loaded by code: submit updates that record
     noneApplied: collectNone(),
     boundary: ring.length > 2 ? {method: mode || 'draw', ring: [...ring, ring[0]], acres: +ringAcres(ring).toFixed(2)} : null,
     answers: collectAnswers(),
@@ -1223,39 +1284,134 @@ function snapshotDraft() {
 
 // ---------------------------------------------------------------------------------------------
 // Device-local draft. Growers filling this out in the field lose signal, get interrupted, or the
-// tab just gets evicted by the OS - none of that should cost them their answers. Auto-saves to
-// this browser's localStorage (silent, no file for the grower to manage or send anywhere) shortly
-// after any change, and auto-restores on the next visit to this same page on this same device.
-// This is NOT a substitute for Submit - it never leaves the device on its own.
+// tab just gets evicted by the OS - none of that should cost them their answers. Auto-saves shortly
+// after any change and auto-restores on the next visit to this same page on this same device: answers
+// and outline in localStorage, photos and attached files in IndexedDB (localStorage is too small for
+// them). This is NOT a substitute for Submit - it never leaves the device on its own.
 const DRAFT_KEY = 'adams-survey-draft';
-function draftSavedNow() {
-  const t = new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-  draftStatus.set('', `✓ Saved on this device at ${t}.`, `✓ Guardado en este dispositivo (${t}).`);
+const SENT_KEY = 'adams-survey-sent'; // clientId of the last accepted submission, so its files never come back
+const FILE_DB = 'adams-survey', FILE_STORE = 'files', FILE_KEY = 'current';
+let fileDbPromise = null;
+function fileDb() {
+  if (!fileDbPromise) {
+    fileDbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('no IndexedDB')); return; }
+      const timer = setTimeout(() => reject(new Error('storage did not open')), 4000);
+      const req = indexedDB.open(FILE_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(FILE_STORE);
+      req.onsuccess = () => { clearTimeout(timer); resolve(req.result); };
+      req.onerror = () => { clearTimeout(timer); reject(req.error); };
+    }).catch(err => { fileDbPromise = null; throw err; });
+  }
+  return fileDbPromise;
 }
+// resolves only once the transaction has committed, so "saved" means saved
+function fileTx(txMode, fn) {
+  return fileDb().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(FILE_STORE, txMode);
+    const req = fn(tx.objectStore(FILE_STORE));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('storage failed'));
+  }));
+}
+let filesVersion = 0, filesSavedVersion = 0, filesFailed = false, filesEpoch = 0;
+let fileQueue = Promise.resolve(); // writes run one after another, after the restore below
 let draftSaveTimer = null;
+let draftLocked = false; // true after a successful submit: nothing of it is written back
+let draftTouched = false, textSaved = false, filesSafe = true, sizeWarned = false;
+const filesCount = () => photos.length + extraBoundaries.length + soilLabFiles.length;
+const filesInDb = () => filesCount() === 0 || filesSavedVersion === filesVersion;
+
+function saveFiles() {
+  fileQueue = fileQueue.then(async () => {
+    if (draftLocked) return;
+    const v = filesVersion;
+    try {
+      if (filesCount()) await fileTx('readwrite', s => s.put({clientId, photos: photos.slice(), additionalBoundaries: extraBoundaries.slice(), soilLabFiles: soilLabFiles.slice()}, FILE_KEY));
+      else await fileTx('readwrite', s => s.delete(FILE_KEY));
+      filesSavedVersion = v; filesFailed = false;
+    } catch { filesFailed = true; }
+    saveDraftNow();
+  }).catch(() => {});
+  return fileQueue;
+}
+function clearStoredFiles() {
+  filesEpoch++; filesVersion++; filesFailed = false;
+  fileQueue = fileQueue.then(() => fileTx('readwrite', s => s.delete(FILE_KEY))).catch(() => {});
+}
+// Says at once when the submission has grown past what the server accepts, not only at Submit.
+function checkSize() {
+  const total = payloadBytes(snapshotDraft());
+  if (total <= MAX_BODY_BYTES) {
+    if (sizeWarned) { sizeWarned = false; saveStatus.clear(); }
+    return;
+  }
+  const mb = (total / 1048576).toFixed(1);
+  const photoBytes = photos.reduce((n, p) => n + (p.dataUri ? p.dataUri.length : 0), 0);
+  if (total - photoBytes + photos.length * 90000 <= MAX_BODY_BYTES) { // shrinking photos at submit will do it
+    showToast(T(`Your photos and files now total about ${mb} MB, over the limit of about 4 MB. We will shrink the photos when you submit.`,
+      `Sus fotos y archivos suman unos ${mb} MB, más que el límite de unos 4 MB. Reduciremos las fotos al enviar.`), 7000);
+    return;
+  }
+  const m = tooBig(mb);
+  sizeWarned = true;
+  saveStatus.set('bad', m[0], m[1]);
+  showToast(T(m[0], m[1]), 8000);
+}
+function filesChanged() {
+  filesVersion++; filesFailed = false; draftTouched = true;
+  checkSize();
+  saveDraftNow(); // answers now; the status says "saving" until the files are in
+  saveFiles();
+}
+
+function showDraftStatus() {
+  const t = new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  if (!textSaved) {
+    draftStatus.set('bad', 'Could not save a backup on this device (storage full?). Submit soon while you have signal.',
+      'No se pudo guardar una copia en este dispositivo (¿memoria llena?). Envíe pronto mientras tenga señal.');
+  } else if (filesSafe) {
+    draftStatus.set('', `✓ Saved on this device at ${t}.`, `✓ Guardado en este dispositivo (${t}).`);
+  } else if (!filesFailed) {
+    draftStatus.set('', 'Saving your photos and files on this device…', 'Guardando sus fotos y archivos en este dispositivo…');
+  } else {
+    draftStatus.set('bad', `Answers saved on this device at ${t}, but your photos and files are NOT. Keep this page open until you submit.`,
+      `Sus respuestas se guardaron en este dispositivo (${t}), pero sus fotos y archivos NO. Deje esta página abierta hasta enviar.`);
+  }
+}
+function saveDraftNow() {
+  if (draftSaveTimer) { clearTimeout(draftSaveTimer); draftSaveTimer = null; }
+  if (draftLocked) return;
+  const draft = snapshotDraft();
+  draft.photos = []; // photos never go in localStorage: they would overflow it and lose the text too
+  const inDb = filesInDb();
+  // until the file store has taken them, keep the smaller attachments here as a second chance
+  if (inDb) { draft.additionalBoundaries = []; draft.soilLabFiles = []; }
+  draft._auto = {area: autoFilledArea, country: autoFilledCountry, soil: autoFilledSoil};
+  draft._walk = {ring, walking: walkWatchId != null || walkPaused};
+  draft._touched = draftTouched;
+  let attached = !inDb;
+  try {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); }
+    catch { attached = false; draft.additionalBoundaries = []; draft.soilLabFiles = []; localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } // big KML text or a lab PDF can fill the quota
+    textSaved = true;
+  } catch { textSaved = false; attached = false; }
+  filesSafe = inDb || (attached && !photos.length);
+  showDraftStatus();
+}
 function scheduleDraftSave() {
   if (draftSaveTimer) clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(() => {
-    // Photos are excluded from the device draft: their base64 data URIs can push the whole draft past
-    // localStorage's ~5 MB-per-site quota, which fails the ENTIRE setItem() call - silently losing every
-    // text answer along with the photos. A reload cannot recover in-memory photos either way.
-    const draft = snapshotDraft();
-    draft.photos = [];
-    draft._auto = {area: autoFilledArea, country: autoFilledCountry, soil: autoFilledSoil};
-    try {
-      try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); }
-      catch { draft.additionalBoundaries = []; draft.soilLabFiles = []; localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } // big KML text or a lab PDF can fill the quota
-      draftSavedNow();
-    } catch {
-      draftStatus.set('bad', 'Could not save a backup on this device (storage full?). Submit soon while you have signal.',
-        'No se pudo guardar una copia en este dispositivo (¿memoria llena?). Envíe pronto mientras tenga señal.');
-    }
-  }, 800);
+  draftSaveTimer = setTimeout(saveDraftNow, 800);
 }
-document.addEventListener('input', scheduleDraftSave);
-document.addEventListener('change', scheduleDraftSave);
+const onEdit = e => { if (e.target.closest && (e.target.closest('#gate') || e.target.closest('#code-resume'))) return; draftTouched = true; scheduleDraftSave(); };
+document.addEventListener('input', onEdit);
+document.addEventListener('change', onEdit);
+// a change still waiting on the timer is written before the page is hidden or closed
+const flushDraft = () => { if (draftSaveTimer) saveDraftNow(); };
+window.addEventListener('pagehide', flushDraft);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
 function clearDraft() {
-  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  if (draftSaveTimer) { clearTimeout(draftSaveTimer); draftSaveTimer = null; }
   try { localStorage.removeItem(DRAFT_KEY); } catch {}
   draftStatus.clear();
 }
@@ -1280,7 +1436,10 @@ function setFieldValue(secId, uid, f, val) {
     document.querySelectorAll('#' + base + ' input').forEach(i => { i.checked = want.has(i.value); });
   } else {
     const el = document.getElementById(base);
-    if (el != null && val != null) { el.value = val; syncPctSlider(el); }
+    if (el != null && val != null) {
+      if (isMachineLabel(base)) showMachineLabel(el, val); else el.value = val;
+      syncPctSlider(el);
+    }
   }
 }
 function loadBundle(bundle) {
@@ -1295,6 +1454,7 @@ function loadBundle(bundle) {
   $('#q-notes').value = bundle.notes || '';
   $('#q-consent').checked = !!(bundle.consent && bundle.consent.agreed);
   if (bundle.clientId) clientId = bundle.clientId;
+  if (bundle.fieldCode) loadedFieldCode = bundle.fieldCode;
 
   if (bundle._auto) { autoFilledArea = bundle._auto.area || null; autoFilledCountry = bundle._auto.country || null; autoFilledSoil = bundle._auto.soil || null; }
   if (bundle.boundary && Array.isArray(bundle.boundary.ring) && bundle.boundary.ring.length > 2 && ringInRange(bundle.boundary.ring)) {
@@ -1302,7 +1462,7 @@ function loadBundle(bundle) {
     const first = r[0], last = r[r.length - 1];
     ring = (first[0] === last[0] && first[1] === last[1]) ? r.slice(0, -1) : r.slice();
     mode = bundle.boundary.method === 'walk' ? 'walk' : 'draw';
-    walkWatchId = null; setModeUi();
+    endWatch(); setModeUi();
     updateMapBoundary();
     if (mapReady) {
       const lons = ring.map(p => p[0]), lats = ring.map(p => p[1]);
@@ -1343,19 +1503,67 @@ function loadBundle(bundle) {
   if (SECTIONS.some(s => s.group === 'optional' && answers[s.id])) $('#optgroup').open = true;
   applyFieldDeps(); // setFieldValue writes .value/.checked directly and fires no 'change' event
 }
+// Is there anything in a saved draft that the grower would not want to lose? Untouched defaults do not count.
+function draftHasContent(d) {
+  if (['farmName', 'fieldName', 'contactName', 'phone', 'email', 'buyer', 'filledBy', 'notes'].some(k => String(d[k] || '').trim())) return true;
+  if (d.consent || d.fieldCode || (d.boundary && d.boundary.ring) || (d._walk && d._walk.ring && d._walk.ring.length)) return true;
+  if (Object.keys(d.noneApplied || {}).length) return true;
+  if (['photos', 'additionalBoundaries', 'soilLabFiles'].some(k => d[k] && d[k].length)) return true;
+  return Object.entries(d.answers || {}).some(([secId, v]) => {
+    const sec = SECTIONS.find(s => s.id === secId);
+    return (Array.isArray(v) ? v : [v]).some(entry => Object.entries(entry || {}).some(([id, x]) => {
+      const f = sec && sec.fields.find(y => y.id === id);
+      // the harvest year is preselected (and the preselected year has changed before): alone it is not work to keep
+      if (id === 'assessYear' || (f && f.default != null && x === f.default)) return false;
+      if (id === 'country' && d._auto && x === d._auto.country) return false;
+      return x && typeof x === 'object' ? !!(x.amount || x.unit) : !!x;
+    }));
+  });
+}
 // Restore an in-progress draft from this same device, if one exists - silent, no user action needed.
 // Only restores something with actual content, so a stray empty draft never triggers it.
+function restoreOutline(walk) {
+  if (!walk || !Array.isArray(walk.ring) || !walk.ring.length || !ringInRange(walk.ring)) return;
+  if (!walk.walking && walk.ring.length > 2) return; // a finished outline was restored with the rest
+  ring = walk.ring.slice();
+  if (walk.walking) { mode = 'walk'; walkPaused = true; } // the grower taps Walk perimeter to continue
+  setModeUi();
+  updateMapBoundary();
+}
 try {
   const draftRaw = localStorage.getItem(DRAFT_KEY);
   if (draftRaw) {
     const draft = JSON.parse(draftRaw);
-    if (draft && draft.kind === 'headwaters-survey' && (draft.farmName || (draft.boundary && draft.boundary.ring))) {
+    const walk = draft && draft._walk;
+    if (draft && draft.kind === 'headwaters-survey' && (draft._touched || draftHasContent(draft))) {
       loadBundle(draft);
+      restoreOutline(walk);
+      draftTouched = true;
+      textSaved = true; showDraftStatus();
       showToast(T('Restored your unfinished survey from this device.', 'Se restauró su encuesta sin terminar desde este dispositivo.'), 5000);
-      draftSavedNow();
     }
   }
 } catch {}
+// then the photos and files, which take a moment longer to read back
+function mergeFiles(target, stored) {
+  const key = f => f.filename + '|' + (f.dataUri || f.text || '');
+  const have = new Set(target.map(key));
+  target.unshift(...(Array.isArray(stored) ? stored : []).filter(f => f && !have.has(key(f))));
+}
+if (filesCount()) filesVersion++; // files from an older draft still have to move into the file store
+fileQueue = (async () => {
+  const epoch = filesEpoch;
+  try {
+    const rec = await fileTx('readonly', s => s.get(FILE_KEY));
+    let sent = null;
+    try { sent = localStorage.getItem(SENT_KEY); } catch {}
+    if (rec && epoch === filesEpoch && rec.clientId !== sent) {
+      mergeFiles(photos, rec.photos); mergeFiles(extraBoundaries, rec.additionalBoundaries); mergeFiles(soilLabFiles, rec.soilLabFiles);
+      renderPhotos(); renderExtraBoundaries(); renderSoilLabFiles();
+    }
+  } catch {}
+})();
+fileQueue.then(() => { if (filesCount()) { filesVersion++; checkSize(); saveFiles(); } });
 
 // ---------------------------------------------------------------------------------------------
 // Resume by field code: a grower who started a field earlier (this device or a different one) can
@@ -1378,11 +1586,19 @@ $('#code-resume-go').onclick = async () => {
         : T('Could not load that code right now. Try again in a moment.', 'No se pudo cargar ese código ahora. Intente de nuevo en un momento.');
       return;
     }
+    const hasWork = draftTouched || filesCount() || ring.length || draftHasContent(snapshotDraft());
+    if (hasWork && !confirm(T(
+      'Loading this code replaces everything on screen, including what you typed, the outline, photos and files you added. Continue?',
+      'Cargar este código reemplaza todo lo que está en pantalla, incluido lo que escribió, el perímetro, las fotos y los archivos que agregó. ¿Continuar?'))) { msg.textContent = ''; return; }
+    resetWholeForm(); // so nothing from another field is carried into this record
     loadBundle(j.bundle);
+    loadedFieldCode = code;
+    draftTouched = true;
+    saveDraftNow();
     input.value = '';
     msg.textContent = '';
     $('#code-resume').open = false;
-    showToast(T('Loaded. Check everything looks right, then update and submit as usual.', 'Cargado. Revise que todo esté bien, y luego actualice y envíe como de costumbre.'), 6000);
+    showToast(T('Loaded. Enter the same phone number or email you used before, so that submitting updates this record. Photos and files you sent before stay on file.', 'Cargado. Escriba el mismo teléfono o correo electrónico que usó antes, para que al enviar se actualice este registro. Las fotos y los archivos que envió antes se conservan.'), 10000);
     window.scrollTo(0, 0);
   } catch {
     msg.textContent = T('Could not reach the server. Check your connection and try again.', 'No se pudo conectar con el servidor. Revise su conexión e intente de nuevo.');
@@ -1407,7 +1623,18 @@ async function fitPayload(bundle) {
   }
   return {ok: false, bytes};
 }
-function failWith(id, en, es, focusId) {
+// The last validation error and a test of whether it still holds, so the message goes once it is fixed.
+// (var: updateMapBoundary can call recheckError while this file is still loading.)
+var failedCheck = null;
+function recheckError() {
+  if (!failedCheck) return;
+  const cur = saveStatus.current;
+  if (!cur || cur.en !== failedCheck.en) { failedCheck = null; return; } // another message took its place
+  if (!failedCheck.stillBad()) { failedCheck = null; saveStatus.clear(); }
+}
+for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => recheckError());
+function failWith(id, en, es, stillBad, focusId) {
+  failedCheck = {en, stillBad};
   saveStatus.set('bad', en, es);
   const el = document.getElementById(id);
   if (el) el.scrollIntoView({behavior: 'smooth', block: 'center'});
@@ -1415,18 +1642,34 @@ function failWith(id, en, es, focusId) {
   if (f && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(f.tagName)) f.focus({preventScroll: true});
   return false;
 }
+// the message sits under the phone field; either box clears it
+function showContactNeeded(on) {
+  $('#contact-msg').hidden = !on;
+  for (const id of ['#q-phone', '#q-email']) $(id).closest('.field').classList.toggle('need', on);
+}
+for (const id of ['#q-phone', '#q-email']) $(id).addEventListener('input', () => { if ($(id).value.trim()) showContactNeeded(false); });
 function validateForSubmit() {
-  if (!$('#q-farmname').value.trim()) return failWith('q-farmname', 'The farm name is required.', 'El nombre de la finca es obligatorio.');
-  if (ring.length < 3) return failWith('mapwrap', 'Please mark your field boundary on the map first (at least 3 points).', 'Primero marque el perímetro de su lote en el mapa (mínimo 3 puntos).');
+  const noName = () => !$('#q-farmname').value.trim();
+  if (noName()) return failWith('q-farmname', 'The farm name is required.', 'El nombre de la finca es obligatorio.', noName);
   const email = $('#q-email');
-  if (email.value.trim() && !email.checkValidity()) return failWith('q-email', 'That email address does not look right. Fix it or leave it empty.', 'Ese correo electrónico no parece correcto. Corríjalo o déjelo vacío.');
-  if (!ringInRange(ring)) return failWith('mapwrap', 'The boundary has invalid coordinates. Tap Clear and draw it again.', 'El perímetro tiene coordenadas no válidas. Toque Borrar y dibújelo de nuevo.', 'clear-bound');
-  if (!$('#q-consent').checked) { $('#consent-card').classList.add('flag'); return failWith('consent-card', 'Please tick the box to agree before submitting.', 'Marque la casilla de aceptación antes de enviar.', 'q-consent'); }
+  const badEmail = () => !!email.value.trim() && !email.checkValidity();
+  if (badEmail()) return failWith('q-email', 'That email address does not look right. Fix it or leave it empty.', 'Ese correo electrónico no parece correcto. Corríjalo o déjelo vacío.', badEmail);
+  const noContact = () => !$('#q-phone').value.trim() && !email.value.trim();
+  if (noContact()) {
+    showContactNeeded(true);
+    return failWith('q-phone', 'Add a phone / WhatsApp number or an email before submitting.', 'Escriba un teléfono / WhatsApp o un correo electrónico antes de enviar.', noContact);
+  }
+  if (ring.length < 3) return failWith('mapwrap', 'Please mark your field boundary on the map first (at least 3 points).', 'Primero marque el perímetro de su lote en el mapa (mínimo 3 puntos).', () => ring.length < 3);
+  if (walkPaused) return failWith('mapwrap', 'Your walk is not finished. Tap Walk perimeter to continue it, or tap Draw to keep the outline as it is.', 'Su recorrido no está terminado. Toque Recorrer el perímetro para continuarlo, o toque Dibujar para dejar el perímetro como está.', () => walkPaused);
+  if (!ringInRange(ring)) return failWith('mapwrap', 'The boundary has invalid coordinates. Tap Clear and draw it again.', 'El perímetro tiene coordenadas no válidas. Toque Borrar y dibújelo de nuevo.', () => !ringInRange(ring), 'clear-bound');
+  if (!$('#q-consent').checked) { $('#consent-card').classList.add('flag'); return failWith('consent-card', 'Please tick the box to agree before submitting.', 'Marque la casilla de aceptación antes de enviar.', () => !$('#q-consent').checked, 'q-consent'); }
   return true;
 }
 $('#q-consent').addEventListener('change', () => $('#consent-card').classList.remove('flag'));
 const tooBig = mb => [`Your submission is too large (${mb} MB; the limit is about 4 MB). Please remove some photos or extra boundary files and try again.`,
   `Su envío es demasiado grande (${mb} MB; el límite es de unos 4 MB). Quite algunas fotos o archivos de límites adicionales e intente de nuevo.`];
+const RECORD_FULL = ['The saved record for this field is full, so this update was not saved and the record was not changed. Remove the photos or files you just added and submit again, and email those to rverhofste@adamsgrp.com.',
+  'El registro guardado de este lote está lleno, así que esta actualización no se guardó y el registro no cambió. Quite las fotos o los archivos que acaba de agregar, envíe de nuevo, y mándelos por correo a rverhofste@adamsgrp.com.'];
 async function submitSurvey() {
   if (walkWatchId != null) { stopWalking(); setModeUi(); } // never submit a half-walked ring with the GPS still running
   if (!validateForSubmit()) return;
@@ -1435,6 +1678,7 @@ async function submitSurvey() {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 120000); // a stalled upload must not leave the button dead forever
   try {
+    saveDraftNow();
     const bundle = snapshotDraft();
     bundle.consent = {agreed: true, version: CONSENT_VERSION, at: new Date().toISOString()};
     if (payloadBytes(bundle) > MAX_BODY_BYTES) {
@@ -1444,8 +1688,21 @@ async function submitSurvey() {
       if (!fit.ok) { const m = tooBig((fit.bytes / 1048576).toFixed(1)); saveStatus.set('bad', m[0], m[1]); return; }
     }
     const r = await fetch(SUBMIT_URL, {method: 'POST', body: JSON.stringify(bundle), signal: ctrl.signal});
-    if (r.status === 413) { const m = tooBig('4.5+'); saveStatus.set('bad', m[0], m[1]); return; }
+    if (r.status === 413) {
+      let why = '';
+      try { why = (await r.json()).error; } catch {}
+      const m = why === 'record full' ? RECORD_FULL : tooBig('4.5+');
+      saveStatus.set('bad', m[0], m[1]);
+      return;
+    }
     if (r.status === 429) {
+      let why = '';
+      try { why = (await r.json()).error; } catch {}
+      if (why === 'too many') {
+        saveStatus.set('bad', 'Too many submissions have come from this internet connection. Your answers are saved on this device. Please try again in an hour, or tomorrow.',
+          'Se hicieron demasiados envíos desde esta conexión a internet. Sus respuestas están guardadas en este dispositivo. Intente de nuevo dentro de una hora, o mañana.');
+        return;
+      }
       saveStatus.set('bad', 'The survey is very busy right now. Please try again in a few minutes.', 'La encuesta tiene mucho tráfico ahora. Intente de nuevo en unos minutos.');
       return;
     }
@@ -1455,13 +1712,20 @@ async function submitSurvey() {
       return;
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    let id = null, fieldCode = null;
-    try { const j = await r.json(); id = j && j.id; fieldCode = j && j.fieldCode; } catch {}
+    let id = null, fieldCode = null, updated = false, review = false, skippedFiles = [];
+    try { const j = await r.json(); id = j && j.id; fieldCode = j && j.fieldCode; updated = !!(j && j.updated); review = !!(j && j.review); if (j && Array.isArray(j.skippedFiles)) skippedFiles = j.skippedFiles; } catch {}
     if (id === 0) throw new Error('not saved'); // the server's silent bot-discard answer: a real person must not see "thank you"
-    showDone(id, bundle, fieldCode);
+    showDone(id, bundle, fieldCode, updated, review, skippedFiles);
   } catch {
-    saveStatus.set('bad', 'Could not submit (no connection?). Nothing was lost: your answers are saved on this device. Keep this page open and tap Submit again once you have signal. (Photos are not saved on this device.)',
-      'No se pudo enviar (¿sin conexión?). No se perdió nada: sus respuestas están guardadas en este dispositivo. Deje esta página abierta y toque Enviar de nuevo cuando tenga señal. (Las fotos no se guardan en este dispositivo.)');
+    await fileQueue; // let any file still being written finish, so the message below is true
+    saveDraftNow();
+    if (textSaved && filesSafe) {
+      saveStatus.set('bad', 'Could not submit (no connection?). Nothing was lost: what you entered and attached is saved on this device. Tap Submit again once you have signal.',
+        'No se pudo enviar (¿sin conexión?). No se perdió nada: lo que escribió y adjuntó está guardado en este dispositivo. Toque Enviar de nuevo cuando tenga señal.');
+    } else {
+      saveStatus.set('bad', 'Could not submit (no connection?). Not everything could be saved on this device, so keep this page open and tap Submit again once you have signal.',
+        'No se pudo enviar (¿sin conexión?). No todo se pudo guardar en este dispositivo, así que deje esta página abierta y toque Enviar de nuevo cuando tenga señal.');
+    }
   } finally {
     clearTimeout(timer);
     submitBtn.disabled = false;
@@ -1475,16 +1739,30 @@ let lastDone = null;
 function renderDone() {
   if (!lastDone) return;
   const what = lastDone.field ? `${lastDone.farm} (${lastDone.field})` : lastDone.farm;
-  $('#done-line').textContent = T(`Adams Grain Company has received your survey for ${what}.`, `Adams Grain Company recibió su encuesta para ${what}.`);
+  $('#done-line').textContent = lastDone.review
+    ? T(`Adams Grain Company has received your survey for ${what}. The phone or email did not match the record for that field code, so this was saved as a new record for Adams to review. The earlier record was not changed.`,
+      `Adams Grain Company recibió su encuesta para ${what}. El teléfono o el correo electrónico no coincidió con el registro de ese código de lote, así que se guardó como un registro nuevo para que Adams lo revise. El registro anterior no cambió.`)
+    : lastDone.updated
+    ? T(`Adams Grain Company has received your update for ${what}.`, `Adams Grain Company recibió su actualización para ${what}.`)
+    : T(`Adams Grain Company has received your survey for ${what}.`, `Adams Grain Company recibió su encuesta para ${what}.`);
+  if (lastDone.skippedFiles.length) {
+    const names = lastDone.skippedFiles.join(', ');
+    $('#done-line').textContent += ' ' + T(`These files were not saved because their type or contents were not accepted: ${names}. Please email them to rverhofste@adamsgrp.com.`,
+      `Estos archivos no se guardaron porque su tipo o contenido no se acepta: ${names}. Por favor envíelos por correo a rverhofste@adamsgrp.com.`);
+  }
   $('#done-ref').textContent = lastDone.id ? '#' + lastDone.id : '';
   $('#done-refwrap').hidden = !lastDone.id;
   $('#done-code').textContent = lastDone.fieldCode || '';
   $('#done-codewrap').hidden = !lastDone.fieldCode;
 }
 langHooks.push(renderDone);
-function showDone(id, bundle, fieldCode) {
+function showDone(id, bundle, fieldCode, updated, review, skippedFiles = []) {
   clearDraft();
-  lastDone = {id, farm: bundle.farmName, field: bundle.fieldName, bundle, fieldCode};
+  draftLocked = true;
+  try { localStorage.setItem(SENT_KEY, bundle.clientId); } catch {}
+  clearStoredFiles();
+  sizeWarned = false;
+  lastDone = {id, farm: bundle.farmName, field: bundle.fieldName, bundle, fieldCode, updated, review, skippedFiles};
   saveStatus.clear();
   $('#formwrap').hidden = true;
   $('#savebar').style.display = 'none';
@@ -1506,18 +1784,24 @@ function resetSection(sec) {
   applyFieldDeps(card);
 }
 function resetForNextField() {
-  if (walkWatchId != null) { navigator.geolocation.clearWatch(walkWatchId); walkWatchId = null; }
+  endWatch();
+  draftLocked = false; loadedFieldCode = null; draftTouched = false;
+  if (sizeWarned) { sizeWarned = false; saveStatus.clear(); }
   ring = []; mode = 'draw'; setModeUi(); updateMapBoundary();
   $('#q-fieldname').value = ''; $('#q-notes').value = '';
   photos.length = 0; renderPhotos();
   extraBoundaries.length = 0; renderExtraBoundaries();
   soilLabFiles.length = 0; renderSoilLabFiles();
+  clearStoredFiles();
   for (const sec of SECTIONS) if (sec.enabled && sec.id !== 'farm') resetSection(sec);
   Object.assign(suggestState, {key: null, status: 'idle', data: null, fetchedAt: null, accepted: {soil: false, landuse: []}});
   renderSuggestions();
   machineAutoTriggers.clear();
   clientId = uuid();
   autoFilledArea = null; autoFilledCountry = null; autoFilledSoil = null;
+  showContactNeeded(false);
+  renderNdviBanner(); // its slot was rebuilt with the management card
+  $('#optgroup').open = false;
 }
 $('#another-field').onclick = () => {
   resetForNextField();
@@ -1554,7 +1838,10 @@ function reportValHtml(v, f) {
 function reportKv(k, vHtml) { return `<div class="rep-kv"><span class="k">${esc(k)}</span><span class="v">${vHtml}</span></div>`; }
 function reportEntryHtml(sec, e) {
   let out = '';
-  for (const f of sec.fields) if (e[f.id] !== undefined) out += reportKv(T(f.q, f.qEs), reportValHtml(e[f.id], f));
+  for (const f of sec.fields) if (e[f.id] !== undefined) {
+    const label = sec.id === 'machine' && f.id === 'label' ? autoLabelText(e[f.id]) : null;
+    out += reportKv(T(f.q, f.qEs), label != null ? esc(label) : reportValHtml(e[f.id], f));
+  }
   return out;
 }
 function reportAnswersHtml(answers, none) {
@@ -1665,6 +1952,15 @@ $('#report-print2').onclick = () => window.print();
 $('#report-another-field').onclick = () => { $('#report').hidden = true; $('#another-field').click(); };
 
 // ---------------------------------------------------------------------------------------------
+// Everything on screen, including the farm details "Submit another field" keeps.
+function resetWholeForm() {
+  resetForNextField(); // boundary, photos, extra files, every section except farm, suggestions, clientId
+  const farmSec = SECTIONS.find(s => s.id === 'farm');
+  if (farmSec) resetSection(farmSec);
+  $('#q-farmname').value = ''; $('#q-fieldname').value = ''; $('#q-contactname').value = '';
+  $('#q-phone').value = ''; $('#q-email').value = ''; $('#q-buyer').value = ''; $('#q-filledby').value = '';
+  $('#q-notes').value = ''; $('#q-consent').checked = false; $('#consent-card').classList.remove('flag');
+}
 // Clear survey / logout. Unlike "Submit another field" (which deliberately keeps farm and contact
 // details), this is a full wipe for someone who typed junk, wants to hand the device to the next
 // grower, or just wants a clean start - it also re-locks the access gate, since a shared or public
@@ -1674,15 +1970,15 @@ function clearSurveyAndLogout() {
     'Clear everything you have entered and start over? This cannot be undone, and takes you back to the access screen.',
     '¿Borrar todo lo que escribió y empezar de nuevo? Esto no se puede deshacer, y lo regresa a la pantalla de acceso.'));
   if (!ok) return;
-  clearDraft();
-  resetForNextField(); // boundary, photos, extra files, every section except farm, suggestions, clientId
-  const farmSec = SECTIONS.find(s => s.id === 'farm');
-  if (farmSec) resetSection(farmSec); // resetForNextField deliberately spares this one; a full clear does not
-  $('#q-farmname').value = ''; $('#q-fieldname').value = ''; $('#q-contactname').value = '';
-  $('#q-phone').value = ''; $('#q-email').value = ''; $('#q-buyer').value = ''; $('#q-filledby').value = '';
-  $('#q-notes').value = ''; $('#q-consent').checked = false; $('#consent-card').classList.remove('flag');
+  resetWholeForm();
+  // the next person must not see where the last field was: map back to the start, search boxes empty
+  if (map) map.jumpTo({center: [-75, -5], zoom: 2.6, bearing: 0, pitch: 0});
+  geoResults = [];
+  $('#geo-q').value = ''; $('#geo-results').innerHTML = ''; $('#geo-results').hidden = true;
+  $('#code-resume-input').value = ''; $('#code-resume-msg').textContent = ''; $('#code-resume').open = false;
+  clearDraft(); // last, so the save the reset queued is cancelled too
   $('#done').hidden = true; $('#formwrap').hidden = false; $('#savebar').style.display = '';
-  try { sessionStorage.removeItem('fieldscope-unlocked'); } catch {}
+  forgetGate();
   $('#gate-err').style.display = 'none'; $('#gate-pw').value = '';
   $('#gate').style.display = 'flex';
   window.scrollTo(0, 0);

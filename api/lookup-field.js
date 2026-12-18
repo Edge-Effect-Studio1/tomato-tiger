@@ -12,7 +12,10 @@
 // cannot distinguish "code doesn't exist" from "you're being throttled" and use that to narrow a search.
 const { sql } = require('@vercel/postgres');
 
-const MAX_LOOKUPS_PER_HOUR = 120; // generous for real grower use, far below what a brute-force scan would need
+const { bump, hourWindow, ipHash } = require('./_lib/limits.js');
+
+const LOOKUPS_PER_SENDER = 30;    // per address per hour
+const MAX_LOOKUPS_PER_HOUR = 600; // everyone together, far below what a brute-force scan would need
 const CODE_RE = /^[2-9A-HJ-NP-Z]{6}$/; // matches genFieldCode()'s alphabet exactly
 
 module.exports = async (req, res) => {
@@ -32,16 +35,15 @@ module.exports = async (req, res) => {
     // already run since this deploy went live and created the column for it (seen live: the first
     // lookup after deploying this feature hit the table before any new submission had run).
     await sql`ALTER TABLE survey_submissions ADD COLUMN IF NOT EXISTS field_code TEXT`;
-    await sql`CREATE TABLE IF NOT EXISTS lookup_field_attempts (at TIMESTAMPTZ NOT NULL DEFAULT now())`;
-    const guard = (await sql`SELECT count(*)::int AS n FROM lookup_field_attempts WHERE at > now() - interval '1 hour'`).rows[0];
-    if (guard.n >= MAX_LOOKUPS_PER_HOUR) {
+    // One INSERT ... ON CONFLICT per count, so parallel requests cannot slip past. The sender is checked
+    // first: an address over its own limit adds nothing to the total everyone shares.
+    const win = hourWindow();
+    if ((await bump('lookup:' + ipHash(req), win, 0)).n > LOOKUPS_PER_SENDER
+      || (await bump('lookup-all', win, 0)).n > MAX_LOOKUPS_PER_HOUR) {
       res.setHeader('Retry-After', '900');
       res.status(429).json({ ok: false, error: 'busy' });
       return;
     }
-    await sql`INSERT INTO lookup_field_attempts (at) VALUES (now())`;
-    // Keep this table from growing forever - it only needs to answer "how many in the last hour."
-    await sql`DELETE FROM lookup_field_attempts WHERE at < now() - interval '2 hours'`;
 
     const r = await sql`SELECT bundle FROM survey_submissions WHERE field_code = ${code} LIMIT 1`;
     if (!r.rows.length) {
@@ -49,13 +51,15 @@ module.exports = async (req, res) => {
       return;
     }
     const b = r.rows[0].bundle || {};
+    // Phone and email are left out on purpose: the sender has to type one of them again, and submit.js only
+    // updates the record when it matches.
     // Everything loadBundle() would want except photos/attachments - those are large binary blobs a
     // grower resuming on a new device would rather re-add fresh than re-download, and re-sending them
     // through this endpoint would make it a much more attractive target to scan for.
     const out = {
       kind: 'headwaters-survey', version: b.version || 2, lang: b.lang || 'en',
       farmName: b.farmName || '', fieldName: b.fieldName || '', contactName: b.contactName || '',
-      phone: b.phone || '', email: b.email || '', buyer: b.buyer || '', filledBy: b.filledBy || '', notes: b.notes || '',
+      buyer: b.buyer || '', filledBy: b.filledBy || '', notes: b.notes || '',
       noneApplied: b.noneApplied || {}, boundary: b.boundary || null, answers: b.answers || {},
     };
     res.status(200).json({ ok: true, bundle: out });
